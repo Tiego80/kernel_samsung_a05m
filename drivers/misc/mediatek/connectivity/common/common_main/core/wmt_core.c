@@ -2522,7 +2522,7 @@ static INT32 wmt_core_gen2_set_mcu_clk(UINT32 kind)
 	UINT32 u4ReadSize = 0;
 	UINT8 evt_buffer[12] = { 0 };
 	MTK_WCN_BOOL fgFail;
-	PUINT8 set_mcu_clk_str[] = {
+	PUINT8 set_mcu_clk_str[] __maybe_unused = {
 		"Enable GEN2 MCU PLL",
 		"SET GEN2 MCU CLK to 26M",
 		"SET GEN2 MCU CLK to 37M",
@@ -2632,7 +2632,7 @@ static INT32 wmt_core_gen3_set_mcu_clk(UINT32 kind)
 	UINT32 u4ReadSize = 0;
 	UINT8 evt_buffer[12] = { 0 };
 	MTK_WCN_BOOL fgFail;
-	PUINT8 set_mcu_clk_str[] = {
+	PUINT8 set_mcu_clk_str[] __maybe_unused = {
 		"SET GEN3 MCU CLK to 26M",
 		"SET GEN3 MCU CLK to 46M",
 		"SET GEN3 MCU CLK to 97M",
@@ -3551,7 +3551,7 @@ done:
 static INT32 opfunc_try_pwr_off(P_WMT_OP pWmtOp)
 {
 	INT32 iRet = 0;
-	UINT32 drvType = pWmtOp->au4OpData[0];
+	UINT32 drvType __maybe_unused = pWmtOp->au4OpData[0];
 
 	if (atomic_read(&g_wifi_on_off_ready) == 1) {
 		WMT_INFO_FUNC("wlan on/off procedure will be started, do not power off now.\n");
