@@ -82,7 +82,7 @@ MODULE_LICENSE("GPL");
 
 static UINT32 md_status_addr;
 
-static UINT32 gDbgLevel = GPS_LOG_DBG;
+static UINT32 gDbgLevel __maybe_unused = GPS_LOG_DBG;
 
 #ifndef CONFIG_MTK_CONNECTIVITY_LOG
 #define GPS_DBG_FUNC(fmt, arg...)
