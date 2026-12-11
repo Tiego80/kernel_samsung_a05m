@@ -69,8 +69,17 @@ jobs:
         # defconfig رسمی A05m این درخت
         make O=out rsuntk-a05m_defconfig
 
-        # بدون rsuntk.config اول (ACCDET=y آنجا مشکل‌ساز بود)
-        # فقط اگر لازم شد بعداً دستی اضافه می‌کنیم
+        # خاموش کردن Polly (clang استوک پشتیبانی نمی‌کند)
+        if [ -x ./scripts/config ]; then
+          ./scripts/config --file out/.config --disable POLLY 2>/dev/null || true
+          ./scripts/config --file out/.config --disable LLVM_POLLY 2>/dev/null || true
+          ./scripts/config --file out/.config --disable CC_POLLY 2>/dev/null || true
+        fi
+        # اگر فلگ‌ها از Makefile می‌آیند:
+        sed -i 's/-mllvm -polly[^ ]*//g' Makefile scripts/Makefile* 2>/dev/null || true
+        grep -RIl "polly" --include='Makefile*' --include='*.mk' . 2>/dev/null | while read -r f; do
+          sed -i -E 's/-mllvm -polly[^ ]*//g; s/-polly[^ ]*//g' "$f" || true
+        done
 
         if [ -x ./scripts/config ]; then
           ./scripts/config --file out/.config --enable KSU || true
