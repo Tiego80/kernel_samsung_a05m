@@ -104,11 +104,15 @@ jobs:
             {
               printf 'Command failed at line %s (exit %s; pipeline statuses: %s): %s\n' "$line" "$status" "$pipeline_statuses" "$command"
               if [[ -s out/build.log ]]; then
+                echo '=== Build errors and failures ==='
+                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 30 || true
                 echo '=== Build log tail ==='
-                tail -n 100 out/build.log
+                tail -n 20 out/build.log
               elif [[ -s out/configure.log ]]; then
+                echo '=== Configure errors and failures ==='
+                grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 30 || true
                 echo '=== Configure log tail ==='
-                tail -n 120 out/configure.log
+                tail -n 30 out/configure.log
               fi
             } > out/failure-summary.txt
             cat out/failure-summary.txt >&2
