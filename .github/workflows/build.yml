@@ -259,6 +259,10 @@ jobs:
              ! grep -Fq '/* fall through */' "$RUNNER_TEMP/finasu/kernel/policy/allowlist.c"; then
             fail_build 'Linux 4.19 fallthrough compatibility was not applied.'
           fi
+          if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c" || \
+             ! grep -Fq 'atomic_set(&current->seccomp.filter_count, 0);' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c"; then
+            fail_build 'Linux 4.19 seccomp filter-count compatibility was not applied.'
+          fi
           git -C "$RUNNER_TEMP/finasu" diff --check
           sh "$RUNNER_TEMP/finasu/kernel/tools/check_susfs_inline.sh" "$PWD"
 

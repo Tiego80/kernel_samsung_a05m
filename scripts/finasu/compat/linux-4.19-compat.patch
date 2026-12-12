@@ -158,6 +158,14 @@ index 0aa3c5f..bf85f5d 100644
 +#else
 +        /* fall through */
 +#endif
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+index 10d0326..bc7018c 100644
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -103,0 +104 @@ static void disable_seccomp(void)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -104,0 +106 @@ static void disable_seccomp(void)
++#endif
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8e..272f1d9 100644
 --- a/kernel/supercall/supercall.c

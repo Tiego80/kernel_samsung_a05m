@@ -87,11 +87,16 @@ if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)' "$FINASU_KERNE
   echo "FinaSU Linux 4.19 fallthrough compatibility was not applied" >&2
   exit 1
 fi
+if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)' "$FINASU_KERNEL/policy/app_profile.c" || \
+   ! grep -Fq 'atomic_set(&current->seccomp.filter_count, 0);' "$FINASU_KERNEL/policy/app_profile.c"; then
+  echo "FinaSU Linux 4.19 seccomp filter-count compatibility was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
     core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
     include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
     infra/su_mount_ns.c manager/pkg_observer.c manager/dynamic_manager.c \
-    policy/allowlist.c supercall/supercall.c \
+    policy/allowlist.c policy/app_profile.c supercall/supercall.c \
     tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
