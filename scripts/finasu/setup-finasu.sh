@@ -109,7 +109,8 @@ if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$FINASU_KERNEL/inc
    ! grep -Fq '#define KSU_SELINUX_STATUS_PAGE (selinux_state.ss->status_page)' "$FINASU_KERNEL/feature/selinux_hide.c" || \
    ! grep -Fq 'ksu_avtab_get_bucket(&db->te_avtab, i)' "$FINASU_KERNEL/selinux/sepolicy.c" || \
    ! grep -Fq 'hashtab_search(db->filename_trans, &lookup)' "$FINASU_KERNEL/selinux/sepolicy.c" || \
-   ! grep -Fq 'ksu_grow_flex_array' "$FINASU_KERNEL/selinux/sepolicy.c"; then
+   ! grep -Fq 'ksu_grow_flex_array' "$FINASU_KERNEL/selinux/sepolicy.c" || \
+   ! grep -Fq 'KSU_POLICYDB_TYPE(policydb, scontext->type - 1)' "$FINASU_KERNEL/feature/selinux_hide.c"; then
   echo "FinaSU Linux 4.19 SELinux state/sidtab/policydb/type-array compatibility was not applied" >&2
   exit 1
 fi

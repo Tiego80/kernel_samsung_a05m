@@ -278,7 +278,8 @@ jobs:
              ! grep -Fq '#define KSU_SELINUX_STATUS_PAGE (selinux_state.ss->status_page)' "$RUNNER_TEMP/finasu/kernel/feature/selinux_hide.c" || \
              ! grep -Fq 'ksu_avtab_get_bucket(&db->te_avtab, i)' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \
              ! grep -Fq 'hashtab_search(db->filename_trans, &lookup)' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \
-             ! grep -Fq 'ksu_grow_flex_array' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c"; then
+             ! grep -Fq 'ksu_grow_flex_array' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \
+             ! grep -Fq 'KSU_POLICYDB_TYPE(policydb, scontext->type - 1)' "$RUNNER_TEMP/finasu/kernel/feature/selinux_hide.c"; then
             fail_build 'Linux 4.19 SELinux state/sidtab/policydb/type-array compatibility was not applied.'
           fi
           git -C "$RUNNER_TEMP/finasu" diff --check
