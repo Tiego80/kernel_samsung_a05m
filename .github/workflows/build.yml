@@ -371,7 +371,7 @@ jobs:
             echo 'Defconfig: rsuntk-a05m_defconfig'
             echo 'Status: CI only—not boot-validated; on-device boot has not been confirmed for this FinaSU build'
             echo 'FinaSU: v2.0.2 Built-In, commit e2be5f05de1a1b8e765f8f8729b3965b9fc459fc'
-            echo "Linux 4.19 compatibility: $(basename scripts/finasu/compat/linux-4.19-module-import-ns.patch), SHA-256 $(sha256sum scripts/finasu/compat/linux-4.19-module-import-ns.patch | awk '{print $1}')"
+            echo "Linux 4.19 compatibility: $(basename scripts/finasu/compat/linux-4.19-compat.patch), SHA-256 $(sha256sum scripts/finasu/compat/linux-4.19-compat.patch | awk '{print $1}')"
             echo 'Hook backend: CONFIG_KSU_HOOK_SUSFS_INLINE=y; direct hooks checked and linked'
             echo 'SUSFS: v2.3.0 NON-GKI; v2.4-only priority UID-filter option disabled'
             echo 'Config: see effective-config.txt, captured from out/.config after olddefconfig'
