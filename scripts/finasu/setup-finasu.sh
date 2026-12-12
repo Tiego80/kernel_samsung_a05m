@@ -97,6 +97,10 @@ if ! grep -Fq '#include <linux/kernel.h>' "$FINASU_KERNEL/sulog/event.c" || \
   echo "FinaSU Linux 4.19 min/max header compatibility was not applied" >&2
   exit 1
 fi
+if ! grep -Fq '#include <linux/sched/task.h>' "$FINASU_KERNEL/supercall/dispatch.c"; then
+  echo "FinaSU Linux 4.19 task-list declarations were not included" >&2
+  exit 1
+fi
 if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$FINASU_KERNEL/include/selinux/policy_compat.h" || \
    ! grep -Fq 'ksu_snapshot_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
    ! grep -Fq 'ksu_install_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
