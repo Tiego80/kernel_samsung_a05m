@@ -66,9 +66,14 @@ if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)' "$FINASU_KERNE
   echo "FinaSU Linux 4.19 file operation guards were not applied" >&2
   exit 1
 fi
+if ! grep -Fq '#define SECCOMP_ARCH_NATIVE_NR NR_syscalls' "$FINASU_KERNEL/infra/seccomp_cache.c"; then
+  echo "FinaSU Linux 4.19 seccomp syscall-count fallback was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
     core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
-    include/util.h infra/file_wrapper.c tools/check_susfs_inline.sh; do
+    include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
+    tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
     exit 1

@@ -58,3 +58,13 @@ index d23a465..698285c 100644
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
 @@ -396,0 +404 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
 +#endif
+diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
+index a9d2b63..def38ef 100644
+--- a/kernel/infra/seccomp_cache.c
++++ b/kernel/infra/seccomp_cache.c
+@@ -7,0 +8,5 @@
++#include <asm/unistd.h>
++
++#ifndef SECCOMP_ARCH_NATIVE_NR
++#define SECCOMP_ARCH_NATIVE_NR NR_syscalls
++#endif
