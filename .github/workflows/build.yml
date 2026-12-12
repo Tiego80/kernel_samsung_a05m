@@ -231,6 +231,13 @@ jobs:
           if ! grep -Fq '#elif defined(MODULE_IMPORT_NS)' "$RUNNER_TEMP/finasu/kernel/core/init.c"; then
             fail_build 'Linux 4.19 MODULE_IMPORT_NS compatibility patch was not applied.'
           fi
+          if grep -Fq '#include <linux/pgtable.h>' "$RUNNER_TEMP/finasu/kernel/feature/sucompat.c"; then
+            fail_build 'Linux 4.19 pgtable include compatibility patch was not applied.'
+          fi
+          if grep -R -n -E '^[[:space:]]*static_assert\(' "$RUNNER_TEMP/finasu/kernel/feature/netisolate.c" \
+              "$RUNNER_TEMP/finasu/kernel/feature/uts_view.c" "$RUNNER_TEMP/finasu/kernel/include/util.h"; then
+            fail_build 'Linux 4.19 static assertion compatibility patch was not applied.'
+          fi
           git -C "$RUNNER_TEMP/finasu" diff --check
           sh "$RUNNER_TEMP/finasu/kernel/tools/check_susfs_inline.sh" "$PWD"
 

@@ -52,8 +52,18 @@ if ! grep -Fq '#elif defined(MODULE_IMPORT_NS)' "$FINASU_KERNEL/core/init.c"; th
   echo "FinaSU Linux 4.19 compatibility patch did not apply" >&2
   exit 1
 fi
+if grep -Fq '#include <linux/pgtable.h>' "$FINASU_KERNEL/feature/sucompat.c"; then
+  echo "FinaSU Linux 4.19 pgtable include was not removed" >&2
+  exit 1
+fi
+if grep -R -n -E '^[[:space:]]*static_assert\(' "$FINASU_KERNEL/feature/netisolate.c" \
+    "$FINASU_KERNEL/feature/uts_view.c" "$FINASU_KERNEL/include/util.h"; then
+  echo "FinaSU Linux 4.19 static assertion compatibility patch was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
-    core/init.c tools/check_susfs_inline.sh; do
+    core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
+    include/util.h tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
     exit 1

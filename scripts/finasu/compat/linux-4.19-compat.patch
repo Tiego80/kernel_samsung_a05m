@@ -18,6 +18,12 @@ index a3bdb0b..8527cb1 100644
 +_Static_assert(sizeof(struct ksu_netisolate_policies) == 2064, "netisolate policies ABI drift");
 +_Static_assert(sizeof(struct ksu_netisolate_event) == 40, "netisolate event ABI drift");
 +_Static_assert(sizeof(struct ksu_netisolate_events) == 2576, "netisolate events ABI drift");
+diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
+index 878eb37..4335897 100644
+--- a/kernel/feature/sucompat.c
++++ b/kernel/feature/sucompat.c
+@@ -8 +7,0 @@
+-#include <linux/pgtable.h>
 diff --git a/kernel/feature/uts_view.c b/kernel/feature/uts_view.c
 index 2880de6..a4f1c6c 100644
 --- a/kernel/feature/uts_view.c
