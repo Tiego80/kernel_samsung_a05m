@@ -74,3 +74,59 @@ index 5f6551b..1824b31 100644
 +++ b/kernel/infra/su_mount_ns.c
 @@ -16 +15,0 @@
 -#include <uapi/linux/mount.h>
+diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
+index e3f3a02..39c20d6 100644
+--- a/kernel/manager/pkg_observer.c
++++ b/kernel/manager/pkg_observer.c
+@@ -55,0 +56 @@ static void ksu_defer_track_throne(void)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -56,0 +58,3 @@ static void ksu_defer_track_throne(void)
++#else
++            if (!task_work_add(current, cb, true))
++#endif
+@@ -78,0 +83,37 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 2, 0)
++static int ksu_handle_event_compat(struct fsnotify_group *group, struct inode *inode,
++                                   u32 mask, const void *data, int data_type,
++                                   const unsigned char *file_name, u32 cookie,
++                                   struct fsnotify_iter_info *iter_info)
++{
++    struct qstr name;
++    const struct qstr *qstr = NULL;
++
++    if (file_name) {
++        name.name = file_name;
++        name.len = (u32)strlen((const char *)file_name);
++        qstr = &name;
++    }
++    return ksu_handle_inode_event(fsnotify_iter_inode_mark(iter_info), mask, inode, NULL,
++                                  qstr, cookie);
++}
++#else
++static int ksu_handle_event_compat(struct fsnotify_group *group, struct inode *inode,
++                                   u32 mask, const void *data, int data_type,
++                                   const struct qstr *file_name, u32 cookie,
++                                   struct fsnotify_iter_info *iter_info)
++{
++    return ksu_handle_inode_event(fsnotify_iter_inode_mark(iter_info), mask, inode, NULL,
++                                  file_name, cookie);
++}
++#endif
++#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
++static int ksu_handle_inode_event_compat(struct fsnotify_mark *mark, u32 mask,
++                                         struct inode *inode, struct inode *dir,
++                                         const struct qstr *file_name)
++{
++    return ksu_handle_inode_event(mark, mask, inode, dir, file_name, 0);
++}
++#endif
++
+@@ -84,0 +126 @@ static const struct fsnotify_ops ksu_ops = {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
+@@ -85,0 +128,5 @@ static const struct fsnotify_ops ksu_ops = {
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
++    .handle_inode_event = ksu_handle_inode_event_compat,
++#else
++    .handle_event = ksu_handle_event_compat,
++#endif

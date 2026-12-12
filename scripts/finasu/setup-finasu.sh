@@ -74,10 +74,15 @@ if grep -Fq '#include <uapi/linux/mount.h>' "$FINASU_KERNEL/infra/su_mount_ns.c"
   echo "FinaSU Linux 4.19 mount namespace source includes unavailable UAPI header" >&2
   exit 1
 fi
+if ! grep -Fq 'task_work_add(current, cb, true)' "$FINASU_KERNEL/manager/pkg_observer.c" || \
+   ! grep -Fq '.handle_event = ksu_handle_event_compat' "$FINASU_KERNEL/manager/pkg_observer.c"; then
+  echo "FinaSU Linux 4.19 task-work/fsnotify compatibility was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
     core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
     include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
-    infra/su_mount_ns.c \
+    infra/su_mount_ns.c manager/pkg_observer.c \
     tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
