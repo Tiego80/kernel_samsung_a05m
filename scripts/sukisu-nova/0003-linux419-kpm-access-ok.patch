@@ -1,0 +1,24 @@
+diff --git a/kernel/extension/kpm/kpm.c b/kernel/extension/kpm/kpm.c
+index 5735c2d..fefbc55 100644
+--- a/kernel/extension/kpm/kpm.c
++++ b/kernel/extension/kpm/kpm.c
+@@ -7,6 +7,7 @@
+ #include <linux/string.h>
+ #include <linux/uaccess.h>
+ #include <linux/kernel.h>
++#include <linux/version.h>
+ #ifdef CONFIG_ARM64
+ #include <asm/ptrace.h>
+ #endif
+@@ -179,7 +180,11 @@ int do_kpm(void __user *arg)
+     int result;
+     /* Called only through the manager_or_root-authorized extension ioctl. */
+     if (copy_from_user(&cmd, arg, sizeof(cmd))) return -EFAULT;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++    if (!access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))) return -EFAULT;
++#else
+     if (!access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))) return -EFAULT;
++#endif
+     result = handle_kpm(&cmd);
+     return copy_to_user(u64_to_user_ptr(cmd.result_code), &result, sizeof(result)) ? -EFAULT : 0;
+ }

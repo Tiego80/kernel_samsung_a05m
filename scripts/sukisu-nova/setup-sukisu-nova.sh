@@ -7,12 +7,14 @@ NOVA_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova.git"
 NOVA_COMMIT="4bec532dd447e2852aa8932afa768255350c103a"
 PATCH="$ROOT/scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch"
 COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
+KPM_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch"
 
 cd "$ROOT"
 
 if ! sha256sum --check --status <<'EOF'
 64a1b1f7d04f63959b40e0b7d99ef59f1999f3a86c002c0b562b61a8ce976d80  scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch
 dd7528ceebe394240f3ccd148854f6efaa52d4a08bb11e150a381131e371bae5  scripts/sukisu-nova/0002-linux419-static-call-header.patch
+484ce53e5beaf1c2c73bcde5d10236f8ab392167408926dd8c3669db114d3f91  scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch
 EOF
 then
   echo "SukiSU-Nova integration patch checksum mismatch" >&2
@@ -99,6 +101,18 @@ if ! awk '
   END { exit !found }
 ' "$NOVA_KERNEL/kernel_includes.h"; then
   echo "SukiSU-Nova static_call include is not guarded for Linux 4.19" >&2
+  exit 1
+fi
+
+# Linux 4.19 still requires the VERIFY_WRITE argument to access_ok().
+if ! grep -q '^#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)$' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
+  git -C "$NOVA_DIR" apply --check "$KPM_COMPAT_PATCH"
+  git -C "$NOVA_DIR" apply "$KPM_COMPAT_PATCH"
+fi
+if ! grep -Fq 'access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c" ||
+   ! grep -qx '#else' "$NOVA_KERNEL/extension/kpm/kpm.c" ||
+   ! grep -Fq 'access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
+  echo "SukiSU-Nova KPM access_ok API is not guarded for Linux 4.19" >&2
   exit 1
 fi
 
