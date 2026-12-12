@@ -8,6 +8,7 @@ NOVA_COMMIT="4bec532dd447e2852aa8932afa768255350c103a"
 STATIC_CALL_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
 SULOG_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0003-linux419-sulog-nofault.patch"
 KPM_CONFIG_PATCH="$ROOT/scripts/sukisu-nova/0004-kpm-config-gate.patch"
+SUSFS_23_SELINUX_PATCH="$ROOT/scripts/sukisu-nova/0005-susfs-v2.3.0-selinux-compat.patch"
 
 cd "$ROOT"
 
@@ -15,6 +16,7 @@ if ! sha256sum --check --status <<'EOF'
 dd7528ceebe394240f3ccd148854f6efaa52d4a08bb11e150a381131e371bae5  scripts/sukisu-nova/0002-linux419-static-call-header.patch
 c1074a6e8b4b06b21e2daa83e5591c5a656092e6305b21661741bc954f6dc5a9  scripts/sukisu-nova/0003-linux419-sulog-nofault.patch
 3003e7e37f1fe03de27c12dd9a91b2a861b16708bfba2742d137c83a4cef3788  scripts/sukisu-nova/0004-kpm-config-gate.patch
+67240177ab12c934cc5cf8a9acbff2b38b836014f4a31e2d618db4bdf5ab129f  scripts/sukisu-nova/0005-susfs-v2.3.0-selinux-compat.patch
 EOF
 then
   echo "SukiSU-Nova Step A compatibility patch checksum mismatch" >&2
@@ -73,12 +75,25 @@ fi
 NOVA_KERNEL="$NOVA_DIR/kernel"
 for source_file in Kconfig Makefile ksu_main.c kernel_compat.h kernel_includes.h \
     feature/sucompat.c runtime/ksud.c sulog/event.c supercall/dispatch.c \
-    manager/pkg_observer.c; do
+    manager/pkg_observer.c selinux/sepolicy.c; do
   if [[ ! -f "$NOVA_KERNEL/$source_file" ]]; then
     echo "Pinned SukiSU-Nova source is incomplete: kernel/$source_file" >&2
     exit 1
   fi
 done
+
+# The pinned Nova sepolicy file references SELinux callbacks absent from the
+# SUSFS v2.3.0 API. Drop those optional v2.4-era integrations before linking.
+if grep -Eq 'susfs_add_sus_avd_allowed_by_type|susfs_add_sus_type' \
+    "$NOVA_KERNEL/selinux/sepolicy.c"; then
+  git -C "$NOVA_DIR" apply --unidiff-zero --check "$SUSFS_23_SELINUX_PATCH"
+  git -C "$NOVA_DIR" apply --unidiff-zero "$SUSFS_23_SELINUX_PATCH"
+fi
+if grep -Eq 'susfs_add_sus_avd_allowed_by_type|susfs_add_sus_type' \
+    "$NOVA_KERNEL/selinux/sepolicy.c"; then
+  echo "SukiSU-Nova sepolicy still references hooks missing from SUSFS v2.3.0" >&2
+  exit 1
+fi
 
 # Do not add the v2.4-only dispatch/package-observer extension to this build.
 if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
