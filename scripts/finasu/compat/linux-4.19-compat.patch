@@ -314,7 +314,7 @@ index 10d0326..bc7018c 100644
 @@ -104,0 +106 @@ static void disable_seccomp(void)
 +#endif
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15..6e5f3c1 100644
+index 569ab15..49bb7ef 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -6,0 +7 @@
@@ -383,24 +383,23 @@ index 569ab15..6e5f3c1 100644
 -            int ret = policydb_load_isids(&backup_sepolicy->policydb, backup_sepolicy->sidtab);
 +            backup->sidtab = backup_sidtab;
 +            ret = policydb_load_isids(&backup->policydb, backup_sidtab);
-@@ -76,3 +107,5 @@ void apply_kernelsu_rules()
+@@ -76,3 +107,4 @@ void apply_kernelsu_rules()
 -                kfree(backup_sepolicy->sidtab);
 -                ksu_destroy_sepolicy(backup_sepolicy);
 -                backup_sepolicy = NULL;
-+                sidtab_destroy(backup_sidtab);
 +                kfree(backup_sidtab);
 +                backup->sidtab = NULL;
 +                ksu_destroy_sepolicy(backup);
 +                backup = NULL;
-@@ -80 +113 @@ void apply_kernelsu_rules()
+@@ -80 +112 @@ void apply_kernelsu_rules()
 -                pr_info("backup sepolicy success! latest_granting=%d\n", backup_sepolicy->latest_granting);
 +                pr_info("backup sepolicy success! latest_granting=%d\n", backup->latest_granting);
-@@ -83,0 +117 @@ void apply_kernelsu_rules()
+@@ -83,0 +116 @@ void apply_kernelsu_rules()
 +
-@@ -87 +121 @@ void apply_kernelsu_rules()
+@@ -87 +120 @@ void apply_kernelsu_rules()
 -        goto out_unlock;
 +        goto out_discard_backup;
-@@ -177,0 +212,11 @@ void apply_kernelsu_rules()
+@@ -177,0 +211,11 @@ void apply_kernelsu_rules()
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    ret = ksu_install_sepolicy(pol, old_pol->latest_granting, &seqno);
 +    if (ret) {
@@ -412,19 +411,19 @@ index 569ab15..6e5f3c1 100644
 +    ksu_destroy_sepolicy(old_pol);
 +    old_pol = NULL;
 +#else
-@@ -179,0 +225 @@ void apply_kernelsu_rules()
+@@ -179,0 +224 @@ void apply_kernelsu_rules()
 +    seqno = pol->latest_granting;
-@@ -180,0 +227,6 @@ void apply_kernelsu_rules()
+@@ -180,0 +226,6 @@ void apply_kernelsu_rules()
 +#endif
 +
 +    if (backup) {
 +        backup_sepolicy = backup;
 +        backup = NULL;
 +    }
-@@ -185 +237 @@ void apply_kernelsu_rules()
+@@ -185 +236 @@ void apply_kernelsu_rules()
 -    reset_avc_cache(pol->latest_granting);
 +    reset_avc_cache(seqno);
-@@ -188,0 +241,7 @@ void apply_kernelsu_rules()
+@@ -188,0 +240,7 @@ void apply_kernelsu_rules()
 +#endif
 +    goto out_unlock;
 +
@@ -432,18 +431,18 @@ index 569ab15..6e5f3c1 100644
 +    ksu_destroy_backup_policy(backup);
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    ksu_destroy_sepolicy(old_pol);
-@@ -190,0 +250,3 @@ out_unlock:
+@@ -190,0 +249,3 @@ out_unlock:
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    mutex_unlock(&ksu_policy_update_mutex);
 +#else
-@@ -191,0 +254 @@ out_unlock:
+@@ -191,0 +253 @@ out_unlock:
 +#endif
-@@ -461 +524 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -461 +523 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 -    struct selinux_policy *pol, *old_pol;
 +    ksu_selinux_policy *pol, *old_pol;
-@@ -467,0 +531 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -467,0 +530 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +    u32 seqno;
-@@ -490,0 +555,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -490,0 +554,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    mutex_lock(&ksu_policy_update_mutex);
 +    old_pol = ksu_snapshot_sepolicy();
@@ -453,12 +452,12 @@ index 569ab15..6e5f3c1 100644
 +        goto out_unlock;
 +    }
 +#else
-@@ -492 +564,0 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -492 +563,0 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 -
-@@ -493,0 +566,2 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -493,0 +565,2 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +#endif
 +
-@@ -549,0 +624,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -549,0 +623,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    ret = ksu_install_sepolicy(pol, old_pol->latest_granting, &seqno);
 +    if (ret) {
@@ -470,23 +469,23 @@ index 569ab15..6e5f3c1 100644
 +    ksu_destroy_sepolicy(old_pol);
 +    old_pol = NULL;
 +#else
-@@ -551,0 +637 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -551,0 +636 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +    seqno = pol->latest_granting;
-@@ -552,0 +639 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -552,0 +638 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 +#endif
-@@ -557 +644 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+@@ -557 +643 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
 -    reset_avc_cache(pol->latest_granting);
 +    reset_avc_cache(seqno);
-@@ -567,0 +655,5 @@ out_unlock:
+@@ -567,0 +654,5 @@ out_unlock:
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    if (!IS_ERR_OR_NULL(old_pol))
 +        ksu_destroy_sepolicy(old_pol);
 +    mutex_unlock(&ksu_policy_update_mutex);
 +#else
-@@ -568,0 +661 @@ out_unlock:
+@@ -568,0 +660 @@ out_unlock:
 +#endif
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a003..3ffd3ba 100644
+index 569a003..784eaf8 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -6,0 +7,2 @@
@@ -494,10 +493,135 @@ index 569a003..3ffd3ba 100644
 +#include <linux/rcupdate.h>
 @@ -9,0 +12 @@
 +#include <linux/spinlock.h>
-@@ -962 +965 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -10,0 +14,3 @@
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++#include <linux/flex_array.h>
++#endif
+@@ -93 +99,14 @@ static u32 ksu_original_types_generation;
+-#define avtab_for_each(avtab, cur) ksu_hash_for_each(avtab.htable, avtab.nslot, cur)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++#define avtab_for_each(avtab, cur)                                                                                     \
++    int i;                                                                                                             \
++    for (i = 0; i < (avtab).nslot; ++i)                                                                               \
++        for (cur = flex_array_get_ptr((avtab).htable, i); cur; cur = cur->next)
++#define ksu_avtab_get_bucket(avtab, slot) flex_array_get_ptr((avtab)->htable, slot)
++#define ksu_avtab_set_bucket(avtab, slot, node)                                                                        \
++    flex_array_put_ptr((avtab)->htable, slot, node, GFP_KERNEL | __GFP_ZERO)
++#else
++#define avtab_for_each(avtab, cur) ksu_hash_for_each((avtab).htable, (avtab).nslot, cur)
++#define ksu_avtab_get_bucket(avtab, slot) ((avtab)->htable[slot])
++#define ksu_avtab_set_bucket(avtab, slot, node)                                                                        \
++    (((avtab)->htable[slot] = (node)), 0)
++#endif
+@@ -167,0 +187 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
++    struct avtab_node *next;
+@@ -175 +195 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+-        for (n = db->te_avtab.htable[i]; n; prev = n, n = n->next) {
++        for (n = ksu_avtab_get_bucket(&db->te_avtab, i); n; prev = n, n = n->next) {
+@@ -179,4 +199,8 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+-            if (prev)
+-                prev->next = n->next;
+-            else
+-                db->te_avtab.htable[i] = n->next;
++            next = n->next;
++            if (prev) {
++                prev->next = next;
++            } else {
++                ret = ksu_avtab_set_bucket(&db->te_avtab, i, next);
++                if (ret)
++                    return false;
++            }
+@@ -195 +219,10 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+-            removed.htable[0] = n;
++            ret = ksu_avtab_set_bucket(&removed, 0, n);
++            if (ret) {
++                n->next = next;
++                if (prev)
++                    prev->next = n;
++                else
++                    ksu_avtab_set_bucket(&db->te_avtab, i, n);
++                db->te_avtab.nel++;
++                return false;
++            }
+@@ -553,0 +587 @@ static const struct hashtab_key_params filenametr_key_params = {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -641,0 +676,72 @@ out:
++#else
++static bool add_filename_trans(struct policydb *db, const char *s, const char *t, const char *c, const char *d,
++                               const char *o)
++{
++    struct type_datum *src, *tgt, *def;
++    struct class_datum *cls;
++    struct filename_trans lookup = {};
++    struct filename_trans *key = NULL;
++    struct filename_trans_datum *datum = NULL;
++    size_t name_len;
++    int rc;
++
++    src = symtab_search(&db->p_types, s);
++    tgt = symtab_search(&db->p_types, t);
++    cls = symtab_search(&db->p_classes, c);
++    def = symtab_search(&db->p_types, d);
++    if (!src || !tgt || !cls || !def) {
++        pr_warn("add_filename_trans: missing type or class (%s, %s, %s, %s)\n", s, t, c, d);
++        return false;
++    }
++
++    lookup.stype = src->value;
++    lookup.ttype = tgt->value;
++    lookup.tclass = cls->value;
++    lookup.name = o;
++    datum = hashtab_search(db->filename_trans, &lookup);
++    if (datum) {
++        datum->otype = def->value;
++        return true;
++    }
++
++    key = kzalloc(sizeof(*key), GFP_KERNEL);
++    if (!key)
++        return false;
++    key->stype = src->value;
++    key->ttype = tgt->value;
++    key->tclass = cls->value;
++    key->name = kstrdup(o, GFP_KERNEL);
++    if (!key->name)
++        goto out_free_key;
++
++    datum = kzalloc(sizeof(*datum), GFP_KERNEL);
++    if (!datum)
++        goto out_free_name;
++    datum->otype = def->value;
++
++    rc = ebitmap_set_bit(&db->filename_trans_ttypes, tgt->value, 1);
++    if (rc)
++        goto out_free_datum;
++
++    rc = hashtab_insert(db->filename_trans, key, datum);
++    if (rc) {
++        pr_err("add_filename_trans: hashtab_insert failed: %d\n", rc);
++        goto out_free_datum;
++    }
++
++    if (db->policyvers >= POLICYDB_VERSION_FILENAME_TRANS) {
++        name_len = strlen(key->name);
++        db->len += sizeof(u32) + name_len + 4 * sizeof(u32);
++    }
++    return true;
++
++out_free_datum:
++    kfree(datum);
++out_free_name:
++    kfree(key->name);
++out_free_key:
++    kfree(key);
++    return false;
++}
++#endif
++
+@@ -962 +1068 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
 -void ksu_destroy_sepolicy(struct selinux_policy *pol)
 +void ksu_policy_read_lock(void)
-@@ -964 +967,48 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+@@ -964 +1070,48 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
 -    policydb_destroy(&pol->policydb);
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    read_lock(&selinux_state.ss->policy_rwlock);
@@ -547,15 +671,15 @@ index 569a003..3ffd3ba 100644
 +    /* A successful legacy install moves policydb out of this wrapper. */
 +    if (pol->policydb.len)
 +        policydb_destroy(&pol->policydb);
-@@ -968 +1018 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+@@ -968 +1121 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
 -struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 +ksu_selinux_policy *ksu_dup_sepolicy(ksu_selinux_policy *old_pol)
-@@ -972 +1022 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -972 +1125 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    struct selinux_policy *new_pol;
 +    ksu_selinux_policy *new_pol;
-@@ -997 +1046,0 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -997 +1149,0 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    // https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
-@@ -999,17 +1048,2 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -999,17 +1151,2 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    // https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
 -    // fixup config
 -    // 4*2+8+4
@@ -575,9 +699,9 @@ index 569a003..3ffd3ba 100644
 -    }
 +    ksu_fixup_serialized_policy_config(data, len, old_pol->policydb.android_netlink_route,
 +                                       old_pol->policydb.android_netlink_getneigh);
-@@ -1016,0 +1051 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -1016,0 +1154 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 +
-@@ -1046,0 +1082,114 @@ out_free_data:
+@@ -1046,0 +1185,114 @@ out_free_data:
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +ksu_selinux_policy *ksu_snapshot_sepolicy(void)
