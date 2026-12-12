@@ -43,8 +43,17 @@ if [[ "$actual_commit" != "$FINASU_COMMIT" ]]; then
 fi
 
 FINASU_KERNEL="$FINASU_DIR/kernel"
+COMPAT_PATCH="$ROOT/scripts/finasu/compat/linux-4.19-module-import-ns.patch"
+git -C "$FINASU_DIR" apply --check "$COMPAT_PATCH"
+git -C "$FINASU_DIR" apply "$COMPAT_PATCH"
+
+echo "Applied Linux 4.19 compatibility guard: $(basename "$COMPAT_PATCH")"
+if ! grep -Fq '#elif defined(MODULE_IMPORT_NS)' "$FINASU_KERNEL/core/init.c"; then
+  echo "FinaSU Linux 4.19 compatibility guard did not apply" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
-    tools/check_susfs_inline.sh; do
+    core/init.c tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
     exit 1
