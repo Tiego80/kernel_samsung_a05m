@@ -188,8 +188,8 @@ jobs:
           require_config 'CONFIG_DEBUG_KERNEL=y'
           require_config 'CONFIG_KALLSYMS=y'
           require_config '# CONFIG_KALLSYMS_ALL is not set'
+          # HAVE_KPROBES is an architecture capability; KPROBES=n disables the feature.
           require_config '# CONFIG_KPROBES is not set'
-          require_config '# CONFIG_HAVE_KPROBES is not set'
           require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
           require_config '# CONFIG_LLVM_POLLY is not set'
           require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
