@@ -130,10 +130,12 @@ all.config
 # Kdevelop4
 *.kdev4
 
-# Generated KernelSU-Next checkout, build outputs and CI packages
+# Generated KernelSU / SukiSU-Nova checkouts, build outputs and CI packages
 /out/
 /ksu_next/
+/sukisu_nova/
 /toolchain/
 /artifacts/
 /drivers/kernelsu
 !scripts/kernelsu/*.patch
+!scripts/sukisu-nova/*.patch

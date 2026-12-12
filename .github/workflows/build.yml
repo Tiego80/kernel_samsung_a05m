@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Linux 4.19.325 · KernelSU-Next + SUSFS
+    name: Linux 4.19.325 · SukiSU-Nova builtin + SUSFS v2.4 + KPM
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -85,8 +85,8 @@ jobs:
             echo "GCC_BIN=$GCC_BIN"
           } >> "$GITHUB_ENV"
 
-      - name: Integrate pinned KernelSU-Next legacy + SUSFS
-        run: bash scripts/kernelsu/setup-kernelsu.sh
+      - name: Integrate pinned SukiSU-Nova builtin + SUSFS v2.4 dispatch
+        run: bash scripts/sukisu-nova/setup-sukisu-nova.sh
 
       - name: Configure and build Image
         shell: bash
@@ -107,8 +107,6 @@ jobs:
           export STRIP="$CLANG_BIN/llvm-strip"
           export READELF="$CLANG_BIN/llvm-readelf"
           export PATH="$CLANG_BIN:$GCC_BIN:$PATH"
-          export KSU_VERSION_OVERRIDE=33316
-          export KSU_VERSION_TAG_OVERRIDE=v3.4.0-legacy
 
           echo '=== Toolchain ==='
           "$CLANG_BIN/clang" --version | head -n 1
@@ -119,8 +117,7 @@ jobs:
           make O=out rsuntk-a05m_defconfig
           ./scripts/config --file out/.config \
             --enable KSU \
-            --enable KSU_MANUAL_HOOK \
-            --disable KPROBES \
+            --enable KPM \
             --enable KSU_SUSFS \
             --enable KSU_SUSFS_SUS_PATH \
             --enable KSU_SUSFS_SUS_MOUNT \
@@ -131,6 +128,11 @@ jobs:
             --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable KSU_SUSFS_OPEN_REDIRECT \
             --enable KSU_SUSFS_SUS_MAP \
+            --disable KSU_SUSFS_PRIORITY_UID_FILTER \
+            --enable DEBUG_KERNEL \
+            --enable KALLSYMS \
+            --enable KALLSYMS_ALL \
+            --enable KPROBES \
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
             --disable SND_SOC_MT6359_ACCDET
@@ -143,7 +145,7 @@ jobs:
             fi
           }
           require_config 'CONFIG_KSU=y'
-          require_config 'CONFIG_KSU_MANUAL_HOOK=y'
+          require_config 'CONFIG_KPM=y'
           require_config 'CONFIG_KSU_SUSFS=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
@@ -153,25 +155,37 @@ jobs:
           require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
           require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_MAP=y'
+          require_config '# CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set'
+          require_config 'CONFIG_DEBUG_KERNEL=y'
+          require_config 'CONFIG_KALLSYMS=y'
+          require_config 'CONFIG_KALLSYMS_ALL=y'
+          require_config 'CONFIG_KPROBES=y'
+          require_config 'CONFIG_HAVE_KPROBES=y'
           require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
-          require_config '# CONFIG_KPROBES is not set'
           require_config '# CONFIG_LLVM_POLLY is not set'
           require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
           require_config '# CONFIG_SND_SOC_MT6359_ACCDET is not set'
           require_config 'CONFIG_MTK_COMBO_BT=y'
           require_config 'CONFIG_MTK_COMBO_WIFI=y'
           require_config 'CONFIG_MTK_COMBO=y'
+          require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
+          require_config 'CONFIG_WLAN=y'
+
           if grep -q '^CONFIG_LLVM_POLLY=y$' out/.config; then
             echo 'Polly must remain disabled for clang r383902.' >&2
             exit 1
           fi
+          if [[ "$(git -C sukisu_nova rev-parse HEAD)" != '4bec532dd447e2852aa8932afa768255350c103a' ]]; then
+            echo 'SukiSU-Nova source revision is not the pinned builtin commit.' >&2
+            exit 1
+          fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_KPROBES|CONFIG_LLVM_POLLY|CONFIG_SND_SOC_MT635[79]_ACCDET|CONFIG_MTK_COMBO(_BT|_WIFI)?=)' out/.config || true
+          grep -E '^(CONFIG_(KSU|KPM|DEBUG_KERNEL|KALLSYMS|KPROBES|HAVE_KPROBES|KSU_SUSFS[^=]*|MTK_COMBO(_BT|_WIFI|_CHIP_CONSYS_6768)?|WLAN|LLVM_POLLY|SND_SOC_MT635[79]_ACCDET)=)' out/.config || true
 
           if grep -Rnw --include='*.c' --include='*.h' \
             'ksu_handle_devpts' fs drivers/input; then
-            echo 'Stale ksu_handle_devpts hook would be undefined with this KSUN revision.' >&2
+            echo 'Stale devpts hook found in the A05m kernel sources.' >&2
             exit 1
           fi
 
@@ -191,16 +205,37 @@ jobs:
           require_nonempty_file out/vmlinux
 
           "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
-          for symbol in kernelsu_init ksu_handle_sys_reboot ksu_vfs_read_hook susfs_init; do
+          required_symbols=(
+            kernelsu_init
+            ksu_handle_sys_reboot
+            ksu_handle_execveat
+            ksu_handle_execveat_sucompat
+            ksu_execveat_hook
+            ksu_handle_faccessat
+            ksu_handle_stat
+            ksu_vfs_read_hook
+            ksu_handle_vfs_read
+            ksu_input_hook
+            ksu_handle_input_handle_event
+            susfs_init
+            susfs_set_sus_path_uid_filter
+            susfs_get_non_sus_mnt_id_from_mnt
+            sukisu_kpm_bridge
+            do_kpm
+            __arm64_sys_truncate
+          )
+          for symbol in "${required_symbols[@]}"; do
             if ! grep -q "$symbol" out/vmlinux.symbols; then
-              message="Expected built-in KernelSU/SUSFS symbol missing from vmlinux: $symbol"
+              message="Expected linked SukiSU-Nova/SUSFS/KPM symbol missing from vmlinux: $symbol"
               echo "$message" | tee out/failure-summary.txt >&2
               echo "::error title=Kernel symbol verification::$message"
               exit 1
             fi
           done
-          if grep -q 'ksu_handle_devpts' out/vmlinux.symbols; then
-            message='Unexpected unresolved/stale devpts hook found in vmlinux symbol table.'
+
+          "$CLANG_BIN/llvm-nm" --undefined-only out/vmlinux > out/vmlinux.undefined
+          if grep -E '[[:space:]](ksu_|susfs_|sukisu_kpm)' out/vmlinux.undefined; then
+            message='Unresolved KernelSU/SUSFS/KPM symbol remains in final vmlinux.'
             echo "$message" | tee out/failure-summary.txt >&2
             echo "::error title=Kernel symbol verification::$message"
             exit 1
@@ -252,24 +287,28 @@ jobs:
             echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
             echo 'Kernel: Linux 4.19.325, non-GKI'
             echo 'Defconfig: rsuntk-a05m_defconfig'
-            echo 'KernelSU-Next: v3.4.0-legacy base 0b17f24246db5c80c056b92c15bcad2b77f1276e + pinned manual/SUSFS integration patches'
-            echo 'SUSFS: v2.3.0 NON-GKI'
-            echo 'Hook mode: CONFIG_KSU_MANUAL_HOOK=y; CONFIG_KPROBES=n'
+            echo 'SukiSU-Nova: builtin commit 4bec532dd447e2852aa8932afa768255350c103a'
+            echo 'SUSFS: v2.4.0 NON-GKI; core port from 4.19 donor commit e4ddd256c317d2bda9000659d7afe4786c1b694d; sus-path UID filter integrated'
+            echo 'SUSFS priority UID filter disabled: the donor exposes bitmap/API code but has no getpriority/setpriority/ioprio syscall call sites'
+            echo 'KPM: CONFIG_KPM=y; builtin KSU_CAN_USE_KPM 4.4+ branch; KernelPatch runtime handshake not device-tested'
+            echo 'Hooks: direct A05m manual exec/faccessat/stat/read/input/reboot hooks; CONFIG_KPROBES=y also exposes kprobe layout metadata to KPM'
+            echo 'Build pin: exact Nova SHA; upstream Kbuild shallow auto-fetch disabled by a build-metadata-only patch'
+            echo 'Connectivity: existing MTK_COMBO_BT, MTK_COMBO_WIFI, and WLAN settings retained; no connectivity toggles applied'
             echo "Kernel source revision: $(git rev-parse HEAD)"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip Image build-info.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-sukisu-nova-builtin-susfs-v2.4.0-kpm.zip Image build-info.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.3.0
+          name: samsung-a05m-linux-4.19-nova-builtin-susfs-v2.4.0-kpm
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip
+            artifacts/kernel-samsung-a05m-sukisu-nova-builtin-susfs-v2.4.0-kpm.zip
             artifacts/build-info.txt
           if-no-files-found: error
           retention-days: 30
@@ -278,11 +317,13 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-build-failure-diagnostics
+          name: samsung-a05m-nova-build-failure-diagnostics
           path: |
             out/.config
             out/build.log
             out/failure-summary.txt
+            out/vmlinux.symbols
+            out/vmlinux.undefined
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
           if-no-files-found: ignore
           retention-days: 14
