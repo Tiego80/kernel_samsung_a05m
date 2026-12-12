@@ -245,6 +245,9 @@ jobs:
           if ! grep -Fq '#define SECCOMP_ARCH_NATIVE_NR NR_syscalls' "$RUNNER_TEMP/finasu/kernel/infra/seccomp_cache.c"; then
             fail_build 'Linux 4.19 seccomp syscall-count fallback was not applied.'
           fi
+          if grep -Fq '#include <uapi/linux/mount.h>' "$RUNNER_TEMP/finasu/kernel/infra/su_mount_ns.c"; then
+            fail_build 'Linux 4.19 mount namespace source includes an unavailable UAPI header.'
+          fi
           git -C "$RUNNER_TEMP/finasu" diff --check
           sh "$RUNNER_TEMP/finasu/kernel/tools/check_susfs_inline.sh" "$PWD"
 

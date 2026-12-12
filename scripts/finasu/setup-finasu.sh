@@ -70,9 +70,14 @@ if ! grep -Fq '#define SECCOMP_ARCH_NATIVE_NR NR_syscalls' "$FINASU_KERNEL/infra
   echo "FinaSU Linux 4.19 seccomp syscall-count fallback was not applied" >&2
   exit 1
 fi
+if grep -Fq '#include <uapi/linux/mount.h>' "$FINASU_KERNEL/infra/su_mount_ns.c"; then
+  echo "FinaSU Linux 4.19 mount namespace source includes unavailable UAPI header" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
     core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
     include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
+    infra/su_mount_ns.c \
     tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2

@@ -68,3 +68,9 @@ index a9d2b63..def38ef 100644
 +#ifndef SECCOMP_ARCH_NATIVE_NR
 +#define SECCOMP_ARCH_NATIVE_NR NR_syscalls
 +#endif
+diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
+index 5f6551b..1824b31 100644
+--- a/kernel/infra/su_mount_ns.c
++++ b/kernel/infra/su_mount_ns.c
+@@ -16 +15,0 @@
+-#include <uapi/linux/mount.h>
