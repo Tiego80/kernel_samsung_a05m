@@ -485,7 +485,7 @@ index 569ab15..49bb7ef 100644
 @@ -568,0 +660 @@ out_unlock:
 +#endif
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a003..784eaf8 100644
+index 569a003..1f53657 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
 @@ -6,0 +7,2 @@
@@ -618,11 +618,248 @@ index 569a003..784eaf8 100644
 +}
 +#endif
 +
-@@ -962 +1068 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -671,0 +778,37 @@ void *ksu_kvrealloc_compat(const void *p, size_t oldsize, size_t newsize, gfp_t
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++static struct flex_array *ksu_grow_flex_array(struct flex_array *old_array, int element_size,
++                                               unsigned int old_count, unsigned int new_count)
++{
++    struct flex_array *new_array;
++    unsigned int i;
++    int rc;
++
++    if (!old_array || new_count <= old_count)
++        return NULL;
++
++    new_array = flex_array_alloc(element_size, new_count, GFP_KERNEL | __GFP_ZERO);
++    if (!new_array)
++        return NULL;
++
++    rc = flex_array_prealloc(new_array, 0, new_count, GFP_KERNEL | __GFP_ZERO);
++    if (rc)
++        goto out_free;
++
++    for (i = 0; i < old_count; i++) {
++        void *element = flex_array_get(old_array, i);
++
++        if (!element)
++            continue;
++        rc = flex_array_put(new_array, i, element, GFP_KERNEL | __GFP_ZERO);
++        if (rc)
++            goto out_free;
++    }
++
++    return new_array;
++
++out_free:
++    flex_array_free(new_array);
++    return NULL;
++}
++#endif
++
+@@ -674 +817,21 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    struct type_datum *type = symtab_search(&db->p_types, type_name);
++    struct type_datum *type;
++    char *key;
++    u32 old_count;
++    u32 value;
++    u32 i;
++    int rc;
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++    struct flex_array *old_type_attr_map_array;
++    struct flex_array *old_type_val_to_struct_array;
++    struct flex_array *old_sym_val_to_name;
++    struct flex_array *new_type_attr_map_array = NULL;
++    struct flex_array *new_type_val_to_struct_array = NULL;
++    struct flex_array *new_sym_val_to_name = NULL;
++    struct ebitmap *new_type_attr_entry;
++#else
++    struct ebitmap *new_type_attr_array;
++    struct type_datum **new_type_val_to_struct;
++    char **new_val_to_name_types;
++#endif
++
++    type = symtab_search(&db->p_types, type_name);
+@@ -680,2 +843,3 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    u32 value = ++db->p_types.nprim;
+-    type = (struct type_datum *)kzalloc(sizeof(struct type_datum), GFP_KERNEL);
++    old_count = db->p_types.nprim;
++    value = old_count + 1;
++    type = kzalloc(sizeof(*type), GFP_KERNEL);
+@@ -691 +855 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    char *key = kstrdup(type_name, GFP_KERNEL);
++    key = kstrdup(type_name, GFP_KERNEL);
+@@ -693,0 +858 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++        kfree(type);
+@@ -697,7 +862,4 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    if (symtab_insert(&db->p_types, key, type)) {
+-        pr_err("add_type: insert symtab failed.\n");
+-        return false;
+-    }
+-
+-    struct ebitmap *new_type_attr_map_array =
+-        ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++    old_type_attr_map_array = db->type_attr_map_array;
++    old_type_val_to_struct_array = db->type_val_to_struct_array;
++    old_sym_val_to_name = db->sym_val_to_name[SYM_TYPES];
+@@ -704,0 +867 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++    new_type_attr_map_array = ksu_grow_flex_array(old_type_attr_map_array, sizeof(struct ebitmap), old_count, value);
+@@ -707 +870 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-        return false;
++        goto out_free_flex_arrays;
+@@ -710,2 +873,12 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    struct type_datum **new_type_val_to_struct = ksu_kvrealloc(
+-        db->type_val_to_struct, sizeof(*db->type_val_to_struct) * value, sizeof(*db->type_val_to_struct) * (value - 1));
++    new_type_val_to_struct_array = ksu_grow_flex_array(old_type_val_to_struct_array, sizeof(struct type_datum *),
++                                                        old_count, value);
++    if (!new_type_val_to_struct_array) {
++        pr_err("add_type: alloc type_val_to_struct_array failed\n");
++        goto out_free_flex_arrays;
++    }
++
++    new_sym_val_to_name = ksu_grow_flex_array(old_sym_val_to_name, sizeof(char *), old_count, value);
++    if (!new_sym_val_to_name) {
++        pr_err("add_type: alloc sym_val_to_name failed\n");
++        goto out_free_flex_arrays;
++    }
+@@ -712,0 +886,62 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++    new_type_attr_entry = flex_array_get(new_type_attr_map_array, old_count);
++    if (!new_type_attr_entry) {
++        pr_err("add_type: get new type_attr_map_array entry failed\n");
++        goto out_free_flex_arrays;
++    }
++    ebitmap_init(new_type_attr_entry);
++    rc = ebitmap_set_bit(new_type_attr_entry, value - 1, 1);
++    if (rc) {
++        pr_err("add_type: initialize type_attr_map_array entry failed: %d\n", rc);
++        ebitmap_destroy(new_type_attr_entry);
++        goto out_free_flex_arrays;
++    }
++
++    rc = flex_array_put_ptr(new_type_val_to_struct_array, old_count, type, GFP_KERNEL | __GFP_ZERO);
++    if (rc) {
++        pr_err("add_type: set type_val_to_struct_array entry failed: %d\n", rc);
++        ebitmap_destroy(new_type_attr_entry);
++        goto out_free_flex_arrays;
++    }
++
++    rc = flex_array_put_ptr(new_sym_val_to_name, old_count, key, GFP_KERNEL | __GFP_ZERO);
++    if (rc) {
++        pr_err("add_type: set sym_val_to_name entry failed: %d\n", rc);
++        ebitmap_destroy(new_type_attr_entry);
++        goto out_free_flex_arrays;
++    }
++
++    rc = symtab_insert(&db->p_types, key, type);
++    if (rc) {
++        pr_err("add_type: insert symtab failed: %d\n", rc);
++        ebitmap_destroy(new_type_attr_entry);
++        goto out_free_flex_arrays;
++    }
++
++    db->p_types.nprim = value;
++    db->type_attr_map_array = new_type_attr_map_array;
++    db->type_val_to_struct_array = new_type_val_to_struct_array;
++    db->sym_val_to_name[SYM_TYPES] = new_sym_val_to_name;
++    flex_array_free(old_type_attr_map_array);
++    flex_array_free(old_type_val_to_struct_array);
++    flex_array_free(old_sym_val_to_name);
++#else
++    new_type_attr_array = ksu_kvrealloc(db->type_attr_map_array, value * sizeof(*new_type_attr_array),
++                                         old_count * sizeof(*new_type_attr_array));
++    if (!new_type_attr_array) {
++        pr_err("add_type: alloc type_attr_map_array failed\n");
++        goto out_free_key_type;
++    }
++    db->type_attr_map_array = new_type_attr_array;
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
++    new_type_val_to_struct = ksu_kvrealloc(db->type_val_to_struct_array,
++                                            value * sizeof(*new_type_val_to_struct),
++                                            old_count * sizeof(*new_type_val_to_struct));
++    if (!new_type_val_to_struct) {
++        pr_err("add_type: alloc type_val_to_struct_array failed\n");
++        goto out_free_key_type;
++    }
++    db->type_val_to_struct_array = new_type_val_to_struct;
++#else
++    new_type_val_to_struct = ksu_kvrealloc(db->type_val_to_struct, value * sizeof(*new_type_val_to_struct),
++                                            old_count * sizeof(*new_type_val_to_struct));
+@@ -715 +950 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-        return false;
++        goto out_free_key_type;
+@@ -716,0 +952,2 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++    db->type_val_to_struct = new_type_val_to_struct;
++#endif
+@@ -718,2 +955,2 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    char **new_val_to_name_types =
+-        ksu_kvrealloc(db->sym_val_to_name[SYM_TYPES], sizeof(char *) * value, sizeof(char *) * (value - 1));
++    new_val_to_name_types = ksu_kvrealloc(db->sym_val_to_name[SYM_TYPES], value * sizeof(*new_val_to_name_types),
++                                           old_count * sizeof(*new_val_to_name_types));
+@@ -722 +959 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-        return false;
++        goto out_free_key_type;
+@@ -723,0 +961 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++    db->sym_val_to_name[SYM_TYPES] = new_val_to_name_types;
+@@ -725,3 +963,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    db->type_attr_map_array = new_type_attr_map_array;
+-    ebitmap_init(&db->type_attr_map_array[value - 1]);
+-    ebitmap_set_bit(&db->type_attr_map_array[value - 1], value - 1, 1);
++    ebitmap_init(&new_type_attr_array[old_count]);
++    rc = ebitmap_set_bit(&new_type_attr_array[old_count], value - 1, 1);
++    if (rc) {
++        pr_err("add_type: initialize type_attr_map_array entry failed: %d\n", rc);
++        ebitmap_destroy(&new_type_attr_array[old_count]);
++        goto out_free_key_type;
++    }
+@@ -729,2 +971,2 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    db->type_val_to_struct = new_type_val_to_struct;
+-    db->type_val_to_struct[value - 1] = type;
++    new_type_val_to_struct[old_count] = type;
++    new_val_to_name_types[old_count] = key;
+@@ -732,2 +974,10 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    db->sym_val_to_name[SYM_TYPES] = new_val_to_name_types;
+-    db->sym_val_to_name[SYM_TYPES][value - 1] = key;
++    rc = symtab_insert(&db->p_types, key, type);
++    if (rc) {
++        pr_err("add_type: insert symtab failed: %d\n", rc);
++        new_type_val_to_struct[old_count] = NULL;
++        new_val_to_name_types[old_count] = NULL;
++        ebitmap_destroy(&new_type_attr_array[old_count]);
++        goto out_free_key_type;
++    }
++    db->p_types.nprim = value;
++#endif
+@@ -735,2 +985 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    int i;
+-    for (i = 0; i < db->p_roles.nprim; ++i) {
++    for (i = 0; i < db->p_roles.nprim; ++i)
+@@ -738 +986,0 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+-    }
+@@ -743,0 +992,19 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
++out_free_flex_arrays:
++    if (new_sym_val_to_name)
++        flex_array_free(new_sym_val_to_name);
++    if (new_type_val_to_struct_array)
++        flex_array_free(new_type_val_to_struct_array);
++    if (new_type_attr_map_array)
++        flex_array_free(new_type_attr_map_array);
++out_free_key_type:
++    kfree(key);
++    kfree(type);
++    return false;
++#else
++out_free_key_type:
++    kfree(key);
++    kfree(type);
++    return false;
++#endif
+@@ -962 +1229,10 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
 -void ksu_destroy_sepolicy(struct selinux_policy *pol)
 +void ksu_policy_read_lock(void)
-@@ -964 +1070,48 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
--    policydb_destroy(&pol->policydb);
++{
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    read_lock(&selinux_state.ss->policy_rwlock);
 +#else
@@ -631,7 +868,8 @@ index 569a003..784eaf8 100644
 +}
 +
 +void ksu_policy_read_unlock(void)
-+{
+@@ -964 +1240,39 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+-    policydb_destroy(&pol->policydb);
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    read_unlock(&selinux_state.ss->policy_rwlock);
 +#else
@@ -671,15 +909,15 @@ index 569a003..784eaf8 100644
 +    /* A successful legacy install moves policydb out of this wrapper. */
 +    if (pol->policydb.len)
 +        policydb_destroy(&pol->policydb);
-@@ -968 +1121 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+@@ -968 +1282 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
 -struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 +ksu_selinux_policy *ksu_dup_sepolicy(ksu_selinux_policy *old_pol)
-@@ -972 +1125 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -972 +1286 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    struct selinux_policy *new_pol;
 +    ksu_selinux_policy *new_pol;
-@@ -997 +1149,0 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -997 +1310,0 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    // https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
-@@ -999,17 +1151,2 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -999,17 +1312,2 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 -    // https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
 -    // fixup config
 -    // 4*2+8+4
@@ -699,9 +937,9 @@ index 569a003..784eaf8 100644
 -    }
 +    ksu_fixup_serialized_policy_config(data, len, old_pol->policydb.android_netlink_route,
 +                                       old_pol->policydb.android_netlink_getneigh);
-@@ -1016,0 +1154 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+@@ -1016,0 +1315 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 +
-@@ -1046,0 +1185,114 @@ out_free_data:
+@@ -1046,0 +1346,114 @@ out_free_data:
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +ksu_selinux_policy *ksu_snapshot_sepolicy(void)
