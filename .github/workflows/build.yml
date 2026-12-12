@@ -177,19 +177,33 @@ jobs:
 
           echo '=== Build Image ==='
           make O=out -j"$(nproc)" Image 2>&1 | tee out/build.log
-          test -s out/arch/arm64/boot/Image
-          test -s out/vmlinux
-          test -s out/drivers/kernelsu/kernelsu.o
+
+          require_nonempty_file() {
+            if [[ ! -s "$1" ]]; then
+              local message="Expected build output missing or empty: $1"
+              echo "$message" | tee out/failure-summary.txt >&2
+              echo "::error title=Kernel output verification::$message"
+              exit 1
+            fi
+            echo "Verified output: $1"
+          }
+          require_nonempty_file out/arch/arm64/boot/Image
+          require_nonempty_file out/vmlinux
+          require_nonempty_file out/drivers/kernelsu/kernelsu.o
 
           "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
           for symbol in kernelsu_init ksu_handle_sys_reboot ksu_vfs_read_hook susfs_init; do
             if ! grep -q "$symbol" out/vmlinux.symbols; then
-              echo "Expected built-in KernelSU/SUSFS symbol missing from vmlinux: $symbol" >&2
+              message="Expected built-in KernelSU/SUSFS symbol missing from vmlinux: $symbol"
+              echo "$message" | tee out/failure-summary.txt >&2
+              echo "::error title=Kernel symbol verification::$message"
               exit 1
             fi
           done
           if grep -q 'ksu_handle_devpts' out/vmlinux.symbols; then
-            echo 'Unexpected unresolved/stale devpts hook found in vmlinux symbol table.' >&2
+            message='Unexpected unresolved/stale devpts hook found in vmlinux symbol table.'
+            echo "$message" | tee out/failure-summary.txt >&2
+            echo "::error title=Kernel symbol verification::$message"
             exit 1
           fi
 
@@ -198,16 +212,19 @@ jobs:
         shell: bash
         run: |
           set +e
-          summary=out/failure-summary.txt
+          summary="$RUNNER_TEMP/kernel-build-failure-summary.txt"
           mkdir -p out
-          if [[ -s out/build.log ]]; then
-            { grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+' out/build.log; grep -nF '***' out/build.log; } | tail -n 30 > "$summary"
+          if [[ -s out/failure-summary.txt ]]; then
+            cp out/failure-summary.txt "$summary"
+          elif [[ -s out/build.log ]]; then
+            grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 30 > "$summary"
             if [[ ! -s "$summary" ]]; then
-              tail -n 80 out/build.log > "$summary"
+              tail -n 120 out/build.log > "$summary"
             fi
           else
             echo 'The configure/build step failed before out/build.log was created.' > "$summary"
           fi
+          cp "$summary" out/failure-summary.txt
           escape_data() {
             local value="$1"
             value="${value//'%'/'%25'}"
