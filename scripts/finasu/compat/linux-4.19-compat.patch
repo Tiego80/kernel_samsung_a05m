@@ -328,6 +328,30 @@ index 10d0326..bc7018c 100644
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
 @@ -104,0 +106 @@ static void disable_seccomp(void)
 +#endif
+diff --git a/kernel/preinit/runner/nolibc/sys.h b/kernel/preinit/runner/nolibc/sys.h
+index c5564f5..27c487f 100644
+--- a/kernel/preinit/runner/nolibc/sys.h
++++ b/kernel/preinit/runner/nolibc/sys.h
+@@ -355,5 +355 @@ pid_t sys_vfork(void)
+-#else
+-	/*
+-	 * clone() could be used but has different argument orders per
+-	 * architecture.
+-	 */
++#elif defined(__NR_clone3)
+@@ -365,0 +362,5 @@ pid_t sys_vfork(void)
++#elif defined(__NR_clone)
++	/* clone() passes flags first on the architectures supported here. */
++	return my_syscall5(__NR_clone, CLONE_VM | CLONE_VFORK | SIGCHLD, 0, 0, 0, 0);
++#else
++	return -ENOSYS;
+diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
+index e39ec02..f0e8574 100644
+--- a/kernel/preinit/runner/nolibc/sys/mount.h
++++ b/kernel/preinit/runner/nolibc/sys/mount.h
+@@ -15,2 +14,0 @@
+-#include <linux/mount.h>
+-
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index 569ab15..49bb7ef 100644
 --- a/kernel/selinux/rules.c

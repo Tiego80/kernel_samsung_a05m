@@ -270,6 +270,10 @@ jobs:
           if ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/supercall/dispatch.c"; then
             fail_build 'Linux 4.19 task-list declarations were not included.'
           fi
+          if grep -Fq '#include <linux/mount.h>' "$RUNNER_TEMP/finasu/kernel/preinit/runner/nolibc/sys/mount.h" || \
+             ! grep -Fq '#elif defined(__NR_clone)' "$RUNNER_TEMP/finasu/kernel/preinit/runner/nolibc/sys.h"; then
+            fail_build 'Linux 4.19 nolibc preinit compatibility was not applied.'
+          fi
           if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$RUNNER_TEMP/finasu/kernel/include/selinux/policy_compat.h" || \
              ! grep -Fq 'ksu_snapshot_sepolicy' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \
              ! grep -Fq 'ksu_install_sepolicy' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \

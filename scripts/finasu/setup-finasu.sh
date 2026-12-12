@@ -101,6 +101,11 @@ if ! grep -Fq '#include <linux/sched/task.h>' "$FINASU_KERNEL/supercall/dispatch
   echo "FinaSU Linux 4.19 task-list declarations were not included" >&2
   exit 1
 fi
+if grep -Fq '#include <linux/mount.h>' "$FINASU_KERNEL/preinit/runner/nolibc/sys/mount.h" || \
+   ! grep -Fq '#elif defined(__NR_clone)' "$FINASU_KERNEL/preinit/runner/nolibc/sys.h"; then
+  echo "FinaSU Linux 4.19 nolibc preinit compatibility was not applied" >&2
+  exit 1
+fi
 if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$FINASU_KERNEL/include/selinux/policy_compat.h" || \
    ! grep -Fq 'ksu_snapshot_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
    ! grep -Fq 'ksu_install_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
