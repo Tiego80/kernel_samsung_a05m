@@ -8,6 +8,7 @@ NOVA_COMMIT="4bec532dd447e2852aa8932afa768255350c103a"
 PATCH="$ROOT/scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch"
 COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
 KPM_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch"
+SULOG_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0004-linux419-sulog-nofault.patch"
 
 cd "$ROOT"
 
@@ -15,6 +16,7 @@ if ! sha256sum --check --status <<'EOF'
 64a1b1f7d04f63959b40e0b7d99ef59f1999f3a86c002c0b562b61a8ce976d80  scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch
 dd7528ceebe394240f3ccd148854f6efaa52d4a08bb11e150a381131e371bae5  scripts/sukisu-nova/0002-linux419-static-call-header.patch
 484ce53e5beaf1c2c73bcde5d10236f8ab392167408926dd8c3669db114d3f91  scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch
+c1074a6e8b4b06b21e2daa83e5591c5a656092e6305b21661741bc954f6dc5a9  scripts/sukisu-nova/0004-linux419-sulog-nofault.patch
 EOF
 then
   echo "SukiSU-Nova integration patch checksum mismatch" >&2
@@ -63,7 +65,7 @@ fi
 NOVA_KERNEL="$NOVA_DIR/kernel"
 for source_file in Kconfig Makefile ksu_main.c kernel_compat.h kernel_includes.h \
     extension/kpm/kpm.c extension/kpm/super_access.c \
-    feature/sucompat.c runtime/ksud.c supercall/dispatch.c \
+    feature/sucompat.c runtime/ksud.c sulog/event.c supercall/dispatch.c \
     manager/pkg_observer.c; do
   if [[ ! -f "$NOVA_KERNEL/$source_file" ]]; then
     echo "Pinned SukiSU-Nova source is incomplete: kernel/$source_file" >&2
@@ -113,6 +115,18 @@ if ! grep -Fq 'access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(
    ! grep -qx '#else' "$NOVA_KERNEL/extension/kpm/kpm.c" ||
    ! grep -Fq 'access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
   echo "SukiSU-Nova KPM access_ok API is not guarded for Linux 4.19" >&2
+  exit 1
+fi
+
+# Linux 4.19 lacks strncpy_from_user_nofault(); route this SUSFS event path
+# through Nova's version-compatible wrapper instead of leaving an unresolved
+# symbol in vmlinux.
+if grep -Eq '^[[:space:]]+strncpy_from_user_nofault\(arg,' "$NOVA_KERNEL/sulog/event.c"; then
+  git -C "$NOVA_DIR" apply --check "$SULOG_COMPAT_PATCH"
+  git -C "$NOVA_DIR" apply "$SULOG_COMPAT_PATCH"
+fi
+if grep -Eq '^[[:space:]]+strncpy_from_user_nofault\(arg,' "$NOVA_KERNEL/sulog/event.c"; then
+  echo "SukiSU-Nova SUSFS event path still calls unsupported strncpy_from_user_nofault" >&2
   exit 1
 fi
 

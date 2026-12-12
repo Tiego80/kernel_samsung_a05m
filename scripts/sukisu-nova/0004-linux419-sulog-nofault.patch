@@ -1,0 +1,9 @@
+diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
+index 4948cdf..11d2b82 100644
+--- a/kernel/sulog/event.c
++++ b/kernel/sulog/event.c
+@@ -142,3 +142,3 @@ static __u32 ksu_sulog_flatten_argv(struct user_arg_ptr *argv_user, char *dst, _
+         copied =
+-            strncpy_from_user_nofault(arg, (const void __user *)untagged_addr((unsigned long)arg_user), sizeof(arg));
++            ksu_strncpy_from_user_nofault(arg, (const void __user *)untagged_addr((unsigned long)arg_user), sizeof(arg));
+         if (copied <= 0)
