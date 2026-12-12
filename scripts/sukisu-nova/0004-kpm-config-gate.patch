@@ -1,0 +1,9 @@
+diff --git a/kernel/kernel_compat.h b/kernel/kernel_compat.h
+index 8493a7a..a68e44f 100644
+--- a/kernel/kernel_compat.h
++++ b/kernel/kernel_compat.h
+@@ -279,3 +279,3 @@ __weak void groups_sort(struct group_info *group_info)
+ #endif
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0) && defined(CONFIG_KPM)
+ #define KSU_CAN_USE_KPM

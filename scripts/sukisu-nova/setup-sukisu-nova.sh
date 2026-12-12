@@ -5,21 +5,29 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NOVA_DIR="${NOVA_DIR:-$ROOT/sukisu_nova}"
 NOVA_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova.git"
 NOVA_COMMIT="4bec532dd447e2852aa8932afa768255350c103a"
-PATCH="$ROOT/scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch"
-COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
-KPM_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch"
-SULOG_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0004-linux419-sulog-nofault.patch"
+STATIC_CALL_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
+SULOG_COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0003-linux419-sulog-nofault.patch"
+KPM_CONFIG_PATCH="$ROOT/scripts/sukisu-nova/0004-kpm-config-gate.patch"
 
 cd "$ROOT"
 
 if ! sha256sum --check --status <<'EOF'
-64a1b1f7d04f63959b40e0b7d99ef59f1999f3a86c002c0b562b61a8ce976d80  scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch
 dd7528ceebe394240f3ccd148854f6efaa52d4a08bb11e150a381131e371bae5  scripts/sukisu-nova/0002-linux419-static-call-header.patch
-484ce53e5beaf1c2c73bcde5d10236f8ab392167408926dd8c3669db114d3f91  scripts/sukisu-nova/0003-linux419-kpm-access-ok.patch
-c1074a6e8b4b06b21e2daa83e5591c5a656092e6305b21661741bc954f6dc5a9  scripts/sukisu-nova/0004-linux419-sulog-nofault.patch
+c1074a6e8b4b06b21e2daa83e5591c5a656092e6305b21661741bc954f6dc5a9  scripts/sukisu-nova/0003-linux419-sulog-nofault.patch
+3003e7e37f1fe03de27c12dd9a91b2a861b16708bfba2742d137c83a4cef3788  scripts/sukisu-nova/0004-kpm-config-gate.patch
 EOF
 then
-  echo "SukiSU-Nova integration patch checksum mismatch" >&2
+  echo "SukiSU-Nova Step A compatibility patch checksum mismatch" >&2
+  exit 1
+fi
+
+if ! grep -Fq '#define SUSFS_VERSION "v2.3.0"' "$ROOT/include/linux/susfs.h"; then
+  echo "Step A requires the known-booting SUSFS v2.3.0 core and headers" >&2
+  exit 1
+fi
+if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
+    "$ROOT/fs/susfs.c" "$ROOT/include/linux/susfs.h" "$ROOT/include/linux/susfs_def.h"; then
+  echo "Refusing to build Step A with SUSFS v2.4-only UID-filter code" >&2
   exit 1
 fi
 
@@ -64,7 +72,6 @@ fi
 
 NOVA_KERNEL="$NOVA_DIR/kernel"
 for source_file in Kconfig Makefile ksu_main.c kernel_compat.h kernel_includes.h \
-    extension/kpm/kpm.c extension/kpm/super_access.c \
     feature/sucompat.c runtime/ksud.c sulog/event.c supercall/dispatch.c \
     manager/pkg_observer.c; do
   if [[ ! -f "$NOVA_KERNEL/$source_file" ]]; then
@@ -73,29 +80,18 @@ for source_file in Kconfig Makefile ksu_main.c kernel_compat.h kernel_includes.h
   fi
 done
 
-# builtin/4bec532 contains the 4.4+ KPM compile guard used for this Linux 4.19
-# target. The adjacent upstream comment says 5.10+, so this is checked
-# explicitly and the KPM link/runtime handshake remains a build/test criterion.
-grep -q '^config KPM$' "$NOVA_KERNEL/Kconfig"
-grep -Fq 'KERNEL_VERSION(4, 4, 0)' "$NOVA_KERNEL/kernel_compat.h"
-grep -q 'KSU_CAN_USE_KPM' "$NOVA_KERNEL/kernel_compat.h"
-
-# SUSFS v2.4 adds both command dispatch and a package-list refresh for the
-# sus-path UID filter. The patch is pinned to the exact Nova source above.
-if ! grep -q 'susfs_parse_sus_path_app_strings' "$NOVA_KERNEL/manager/pkg_observer.c" || \
-   ! grep -q 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' "$NOVA_KERNEL/supercall/dispatch.c"; then
-  git -C "$NOVA_DIR" apply --check "$PATCH"
-  git -C "$NOVA_DIR" apply "$PATCH"
+# Do not add the v2.4-only dispatch/package-observer extension to this build.
+if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
+    "$NOVA_KERNEL/supercall/dispatch.c" "$NOVA_KERNEL/manager/pkg_observer.c"; then
+  echo "Pinned Nova source unexpectedly contains SUSFS v2.4 UID-filter integration" >&2
+  exit 1
 fi
 
-grep -q 'susfs_parse_sus_path_app_strings' "$NOVA_KERNEL/manager/pkg_observer.c"
-grep -q 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' "$NOVA_KERNEL/supercall/dispatch.c"
-
-# static_call.h is not part of Linux 4.19; Nova does not use static-call APIs
-# directly here, so keep its header include version-gated.
+# static_call.h is not part of Linux 4.19; Nova has no static-call users in
+# this header, so retain the include only for kernels that provide it.
 if grep -q '^#include <linux/static_call.h>$' "$NOVA_KERNEL/kernel_includes.h"; then
-  git -C "$NOVA_DIR" apply --check "$COMPAT_PATCH"
-  git -C "$NOVA_DIR" apply "$COMPAT_PATCH"
+  git -C "$NOVA_DIR" apply --check "$STATIC_CALL_PATCH"
+  git -C "$NOVA_DIR" apply "$STATIC_CALL_PATCH"
 fi
 if ! awk '
   /#include <linux\/static_call.h>/ && previous ~ /KERNEL_VERSION\(5, 10, 0\)/ { found = 1 }
@@ -106,27 +102,28 @@ if ! awk '
   exit 1
 fi
 
-# Linux 4.19 still requires the VERIFY_WRITE argument to access_ok().
-if ! grep -q '^#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)$' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
-  git -C "$NOVA_DIR" apply --check "$KPM_COMPAT_PATCH"
-  git -C "$NOVA_DIR" apply "$KPM_COMPAT_PATCH"
-fi
-if ! grep -Fq 'access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c" ||
-   ! grep -qx '#else' "$NOVA_KERNEL/extension/kpm/kpm.c" ||
-   ! grep -Fq 'access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
-  echo "SukiSU-Nova KPM access_ok API is not guarded for Linux 4.19" >&2
-  exit 1
-fi
-
-# Linux 4.19 lacks strncpy_from_user_nofault(); route this SUSFS event path
-# through Nova's version-compatible wrapper instead of leaving an unresolved
-# symbol in vmlinux.
+# The SUSFS event path has one direct nofault call which is unavailable on
+# Linux 4.19. Route it through Nova's version-compatible fallback wrapper.
 if grep -Eq '^[[:space:]]+strncpy_from_user_nofault\(arg,' "$NOVA_KERNEL/sulog/event.c"; then
   git -C "$NOVA_DIR" apply --check "$SULOG_COMPAT_PATCH"
   git -C "$NOVA_DIR" apply "$SULOG_COMPAT_PATCH"
 fi
 if grep -Eq '^[[:space:]]+strncpy_from_user_nofault\(arg,' "$NOVA_KERNEL/sulog/event.c"; then
   echo "SukiSU-Nova SUSFS event path still calls unsupported strncpy_from_user_nofault" >&2
+  exit 1
+fi
+
+# On this Nova revision KSU_CAN_USE_KPM was enabled for every 4.4+ kernel,
+# causing the bridge code to be compiled even with CONFIG_KPM=n. Gate that
+# compile-time path on CONFIG_KPM so Step A links no KPM handlers or bridge.
+if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0) && defined(CONFIG_KPM)' \
+    "$NOVA_KERNEL/kernel_compat.h"; then
+  git -C "$NOVA_DIR" apply --check "$KPM_CONFIG_PATCH"
+  git -C "$NOVA_DIR" apply "$KPM_CONFIG_PATCH"
+fi
+if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0) && defined(CONFIG_KPM)' \
+    "$NOVA_KERNEL/kernel_compat.h"; then
+  echo "SukiSU-Nova KPM compile path is not gated by CONFIG_KPM" >&2
   exit 1
 fi
 
@@ -164,9 +161,8 @@ ln -sfn "$nova_target" "$ROOT/drivers/kernelsu"
 
 test -f "$ROOT/drivers/kernelsu/Kconfig"
 test -f "$ROOT/drivers/kernelsu/Makefile"
-grep -q '^config KPM$' "$ROOT/drivers/kernelsu/Kconfig"
-grep -q 'KSU_CAN_USE_KPM' "$ROOT/drivers/kernelsu/kernel_compat.h"
+test "$(git -C "$NOVA_DIR" rev-parse HEAD)" = "$NOVA_COMMIT"
 
-echo "SukiSU-Nova integrated: builtin $actual_commit"
-echo "SUSFS source: v2.4.0 NON-GKI; v2.4 UID-filter dispatch patch applied"
-echo "KPM is exposed by this pinned source on 4.19; verify CONFIG_KPM and the final bridge symbols in the build"
+printf 'SukiSU-Nova builtin pinned: %s\n' "$actual_commit"
+printf 'SUSFS source: v2.3.0 NON-GKI (known-booting source restored)\n'
+printf 'KPM: gated by CONFIG_KPM; Step A config must keep it disabled\n'
