@@ -1,110 +1,238 @@
-name: Build A05m G85-JDM + KSUN
+name: Build Samsung Galaxy A05m Kernel
 
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Linux 4.19.325 · KernelSU-Next + SUSFS
     runs-on: ubuntu-latest
+    timeout-minutes: 360
 
     steps:
-    - name: Checkout source
-      uses: actions/checkout@v4
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
 
-    - name: Integrate SukiSU Nova (Builtin)
-      run: |
-        set -e
-        curl -LSs "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh" | bash -s builtin
+      - name: Cache pinned toolchains
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kernel-toolchains
+          key: ${{ runner.os }}-a05m-clang-r383902-gcc-14.2-v1
 
-    - name: Install dependencies
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y bc bison flex libssl-dev gcc g++ python3 \
-          libncurses5-dev ccache make git zip wget xz-utils \
-          device-tree-compiler libfdt-dev lld
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex gcc g++ git make perl python3 zip unzip xz-utils \
+            libelf-dev libssl-dev libncurses-dev device-tree-compiler libfdt-dev rsync
 
-    - name: Prepare directories
-      run: mkdir -p toolchain/gcc toolchain/clang
+      - name: Download pinned toolchains
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TOOLCHAIN_ROOT="$RUNNER_TEMP/kernel-toolchains"
+          echo "TOOLCHAIN_ROOT=$TOOLCHAIN_ROOT" >> "$GITHUB_ENV"
+          CLANG_ROOT="$TOOLCHAIN_ROOT/clang"
+          GCC_ROOT="$TOOLCHAIN_ROOT/gcc"
+          mkdir -p "$CLANG_ROOT" "$GCC_ROOT"
 
-    - name: Download GCC toolchain
-      run: |
-        cd toolchain/gcc
-        wget -q https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz -O gcc.tar.xz
-        tar -xf gcc.tar.xz
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/clang-r383902.tar.gz' \
+              -o "$TOOLCHAIN_ROOT/clang-r383902.tar.gz"
+            tar -xzf "$TOOLCHAIN_ROOT/clang-r383902.tar.gz" -C "$CLANG_ROOT"
+          fi
 
-    - name: Download Clang r383902
-      run: |
-        cd toolchain/clang
-        wget -q https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/clang-r383902.tar.gz -O clang.tar.gz
-        mkdir -p host/linux-x86/clang-r383902
-        tar -xzf clang.tar.gz -C host/linux-x86/clang-r383902
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz' \
+              -o "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz"
+            tar -xf "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz" -C "$GCC_ROOT"
+          fi
 
-    - name: Build kernel
-      run: |
-        set -e
-        export ARCH=arm64
-        export KCFLAGS=-w
-        export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
-        export CLANG_TRIPLE=aarch64-linux-gnu-
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            echo "clang-r383902 archive did not contain an executable bin/clang" >&2
+            find "$CLANG_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            echo "Arm GNU toolchain archive did not contain aarch64-none-linux-gnu-gcc" >&2
+            find "$GCC_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
 
-        export GCC_BIN=$GITHUB_WORKSPACE/toolchain/gcc/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu/bin
-        export CLANG_BIN=$GITHUB_WORKSPACE/toolchain/clang/host/linux-x86/clang-r383902/bin
-        export PATH=$CLANG_BIN:$GCC_BIN:$PATH
+          CLANG_BIN="$(dirname "$clang_path")"
+          GCC_BIN="$(dirname "$gcc_path")"
+          test -x "$CLANG_BIN/ld.lld"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-as"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-elfedit"
+          "$CLANG_BIN/clang" --version | tee "$TOOLCHAIN_ROOT/clang-version.txt"
+          "$CLANG_BIN/ld.lld" --version
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+          if ! "$CLANG_BIN/clang" --version | head -n 1 | grep -Eqi '11\.0\.1|r383902'; then
+            echo 'Expected the pinned Android clang r383902 / clang 11.0.1 toolchain.' >&2
+            exit 1
+          fi
+          {
+            echo "CLANG_BIN=$CLANG_BIN"
+            echo "GCC_BIN=$GCC_BIN"
+          } >> "$GITHUB_ENV"
 
-        export CROSS_COMPILE=$GCC_BIN/aarch64-none-linux-gnu-
-        export CC=$CLANG_BIN/clang
+      - name: Integrate pinned KernelSU-Next legacy + SUSFS
+        run: bash scripts/kernelsu/setup-kernelsu.sh
 
-        if [ -x "$CLANG_BIN/ld.lld" ]; then
-          export LD=$CLANG_BIN/ld.lld
-        else
-          export LD=ld.lld
-        fi
-        export AR=$CLANG_BIN/llvm-ar
-        export NM=$CLANG_BIN/llvm-nm
-        export OBJCOPY=$CLANG_BIN/llvm-objcopy
-        export OBJDUMP=$CLANG_BIN/llvm-objdump
-        export STRIP=$CLANG_BIN/llvm-strip
-        export READELF=$CLANG_BIN/llvm-readelf
+      - name: Configure and build Image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KCFLAGS=-w
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
+          export CC="$CLANG_BIN/clang"
+          export LD="$CLANG_BIN/ld.lld"
+          export AR="$CLANG_BIN/llvm-ar"
+          export NM="$CLANG_BIN/llvm-nm"
+          export OBJCOPY="$CLANG_BIN/llvm-objcopy"
+          export OBJDUMP="$CLANG_BIN/llvm-objdump"
+          export STRIP="$CLANG_BIN/llvm-strip"
+          export READELF="$CLANG_BIN/llvm-readelf"
+          export PATH="$CLANG_BIN:$GCC_BIN:$PATH"
+          export KSU_VERSION_OVERRIDE=33316
+          export KSU_VERSION_TAG_OVERRIDE=v3.4.0-legacy
 
-        # defconfig رسمی A05m این درخت
-        make O=out rsuntk-a05m_defconfig
+          echo '=== Toolchain ==='
+          "$CLANG_BIN/clang" --version | head -n 1
+          "$CLANG_BIN/ld.lld" --version | head -n 1
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
 
-        # خاموش کردن Polly (clang استوک پشتیبانی نمی‌کند)
-        if [ -x ./scripts/config ]; then
-          ./scripts/config --file out/.config --disable POLLY 2>/dev/null || true
-          ./scripts/config --file out/.config --disable LLVM_POLLY 2>/dev/null || true
-          ./scripts/config --file out/.config --disable CC_POLLY 2>/dev/null || true
-        fi
-        # اگر فلگ‌ها از Makefile می‌آیند:
-        sed -i 's/-mllvm -polly[^ ]*//g' Makefile scripts/Makefile* 2>/dev/null || true
-        grep -RIl "polly" --include='Makefile*' --include='*.mk' . 2>/dev/null | while read -r f; do
-          sed -i -E 's/-mllvm -polly[^ ]*//g; s/-polly[^ ]*//g' "$f" || true
-        done
+          echo '=== Defconfig ==='
+          make O=out rsuntk-a05m_defconfig
+          ./scripts/config --file out/.config \
+            --enable KSU \
+            --enable KSU_MANUAL_HOOK \
+            --disable KPROBES \
+            --enable KSU_SUSFS \
+            --enable KSU_SUSFS_SUS_PATH \
+            --enable KSU_SUSFS_SUS_MOUNT \
+            --enable KSU_SUSFS_SUS_KSTAT \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --disable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_SUS_MAP \
+            --disable LLVM_POLLY \
+            --disable SND_SOC_MT6357_ACCDET \
+            --disable SND_SOC_MT6359_ACCDET
+          make O=out olddefconfig
 
-        if [ -x ./scripts/config ]; then
-          ./scripts/config --file out/.config --enable KSU || true
-          ./scripts/config --file out/.config --enable KSU_MANUAL_HOOK || true
-          ./scripts/config --file out/.config --disable KPROBES || true
-          ./scripts/config --file out/.config --disable SND_SOC_MT6357_ACCDET || true
-          ./scripts/config --file out/.config --disable SND_SOC_MT6359_ACCDET || true
-        fi
+          require_config() {
+            if ! grep -qx "$1" out/.config; then
+              echo "Required config missing: $1" >&2
+              exit 1
+            fi
+          }
+          require_config 'CONFIG_KSU=y'
+          require_config 'CONFIG_KSU_MANUAL_HOOK=y'
+          require_config 'CONFIG_KSU_SUSFS=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_KSTAT=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y'
+          require_config 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
+          require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MAP=y'
+          require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
+          require_config '# CONFIG_KPROBES is not set'
+          require_config '# CONFIG_LLVM_POLLY is not set'
+          require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
+          require_config '# CONFIG_SND_SOC_MT6359_ACCDET is not set'
+          require_config 'CONFIG_MTK_COMBO_BT=y'
+          require_config 'CONFIG_MTK_COMBO_WIFI=y'
+          require_config 'CONFIG_MTK_COMBO=y'
+          if grep -q '^CONFIG_LLVM_POLLY=y$' out/.config; then
+            echo 'Polly must remain disabled for clang r383902.' >&2
+            exit 1
+          fi
 
-        make O=out olddefconfig
-        make O=out -j$(nproc)
+          echo '=== Effective configuration ==='
+          grep -E '^(CONFIG_KSU|CONFIG_KSU_SUSFS|CONFIG_KPROBES|CONFIG_LLVM_POLLY|CONFIG_SND_SOC_MT635[79]_ACCDET|CONFIG_MTK_COMBO(_BT|_WIFI)?=)' out/.config || true
 
-        test -f out/arch/arm64/boot/Image
+          if grep -Rnw --include='*.c' --include='*.h' \
+            'ksu_handle_devpts' fs drivers/input; then
+            echo 'Stale ksu_handle_devpts hook would be undefined with this KSUN revision.' >&2
+            exit 1
+          fi
 
-    - name: Package Image
-      run: |
-        mkdir -p out_pkg
-        cp -v out/arch/arm64/boot/Image out_pkg/
-        ls -lh out_pkg/Image
-        (cd out_pkg && zip -r9 kernel-a05m-g85jdm-ksun.zip Image)
+          echo '=== Build Image ==='
+          make O=out -j"$(nproc)" Image 2>&1 | tee out/build.log
+          test -s out/arch/arm64/boot/Image
+          test -s out/vmlinux
+          test -s out/drivers/kernelsu/kernelsu.o
 
-    - name: Upload artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: a05m-g85jdm-ksun
-        path: |
-          out_pkg/Image
-          out_pkg/kernel-a05m-g85jdm-ksun.zip
+          "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
+          for symbol in kernelsu_init ksu_handle_sys_reboot ksu_vfs_read_hook susfs_init; do
+            if ! grep -q "$symbol" out/vmlinux.symbols; then
+              echo "Expected built-in KernelSU/SUSFS symbol missing from vmlinux: $symbol" >&2
+              exit 1
+            fi
+          done
+          if grep -q 'ksu_handle_devpts' out/vmlinux.symbols; then
+            echo 'Unexpected unresolved/stale devpts hook found in vmlinux symbol table.' >&2
+            exit 1
+          fi
+
+      - name: Package build outputs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p artifacts
+          cp -v out/arch/arm64/boot/Image artifacts/Image
+          {
+            echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
+            echo 'Kernel: Linux 4.19.325, non-GKI'
+            echo 'Defconfig: rsuntk-a05m_defconfig'
+            echo 'KernelSU-Next: v3.4.0-legacy base 0b17f24246db5c80c056b92c15bcad2b77f1276e + pinned manual/SUSFS integration patches'
+            echo 'SUSFS: v2.3.0 NON-GKI'
+            echo 'Hook mode: CONFIG_KSU_MANUAL_HOOK=y; CONFIG_KPROBES=n'
+            echo "Kernel source revision: $(git rev-parse HEAD)"
+            echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
+            echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
+            sha256sum artifacts/Image
+          } > artifacts/build-info.txt
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip Image build-info.txt)
+          ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
+
+      - name: Upload kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.3.0
+          path: |
+            out/arch/arm64/boot/Image
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip
+            artifacts/build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-build-failure-diagnostics
+          path: |
+            out/.config
+            out/build.log
+            ${{ runner.temp }}/kernel-toolchains/clang-version.txt
+          if-no-files-found: ignore
+          retention-days: 14
