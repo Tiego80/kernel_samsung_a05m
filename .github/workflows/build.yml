@@ -193,6 +193,39 @@ jobs:
             exit 1
           fi
 
+      - name: Report build failure details
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          summary=out/failure-summary.txt
+          mkdir -p out
+          if [[ -s out/build.log ]]; then
+            { grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+' out/build.log; grep -nF '***' out/build.log; } | tail -n 30 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 80 out/build.log > "$summary"
+            fi
+          else
+            echo 'The configure/build step failed before out/build.log was created.' > "$summary"
+          fi
+          escape_data() {
+            local value="$1"
+            value="${value//'%'/'%25'}"
+            value="${value//$'\r'/'%0D'}"
+            value="${value//$'\n'/'%0A'}"
+            printf '%s' "$value"
+          }
+          {
+            echo '## Kernel build failure summary'
+            echo
+            echo '```text'
+            cat "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          while IFS= read -r line; do
+            printf '::error title=Kernel build diagnostic::%s\n' "$(escape_data "$line")"
+          done < "$summary"
+
       - name: Package build outputs
         shell: bash
         run: |
@@ -233,6 +266,7 @@ jobs:
           path: |
             out/.config
             out/build.log
+            out/failure-summary.txt
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
           if-no-files-found: ignore
           retention-days: 14
