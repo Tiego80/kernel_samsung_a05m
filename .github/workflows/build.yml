@@ -263,6 +263,10 @@ jobs:
              ! grep -Fq 'atomic_set(&current->seccomp.filter_count, 0);' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c"; then
             fail_build 'Linux 4.19 seccomp filter-count compatibility was not applied.'
           fi
+          if ! grep -Fq '#include <linux/kernel.h>' "$RUNNER_TEMP/finasu/kernel/sulog/event.c" || \
+             grep -Fq '#include <linux/minmax.h>' "$RUNNER_TEMP/finasu/kernel/sulog/event.c"; then
+            fail_build 'Linux 4.19 min/max header compatibility was not applied.'
+          fi
           if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$RUNNER_TEMP/finasu/kernel/include/selinux/policy_compat.h" || \
              ! grep -Fq 'ksu_snapshot_sepolicy' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \
              ! grep -Fq 'ksu_install_sepolicy' "$RUNNER_TEMP/finasu/kernel/selinux/sepolicy.c" || \

@@ -1073,6 +1073,13 @@ index b9ef8ee..2232914 100644
 +ksu_selinux_policy *ksu_snapshot_sepolicy(void);
 +int ksu_install_sepolicy(ksu_selinux_policy *new_pol, u32 expected_latest, u32 *new_latest);
 +#endif
+diff --git a/kernel/sulog/event.c b/kernel/sulog/event.c
+index 57b2b82..f7ffcc5 100644
+--- a/kernel/sulog/event.c
++++ b/kernel/sulog/event.c
+@@ -5 +5 @@
+-#include <linux/minmax.h>
++#include <linux/kernel.h>
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8e..272f1d9 100644
 --- a/kernel/supercall/supercall.c
