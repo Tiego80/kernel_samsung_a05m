@@ -249,6 +249,9 @@ jobs:
             fail_build 'Linux 4.19 mount namespace source includes an unavailable UAPI header.'
           fi
           if ! grep -Fq 'task_work_add(current, cb, true)' "$RUNNER_TEMP/finasu/kernel/manager/pkg_observer.c" || \
+             ! grep -Fq 'task_work_add(tsk, cb, true)' "$RUNNER_TEMP/finasu/kernel/manager/dynamic_manager.c" || \
+             ! grep -Fq 'task_work_add(tsk, cb, true)' "$RUNNER_TEMP/finasu/kernel/policy/allowlist.c" || \
+             ! grep -Fq 'task_work_add(current, &tw->cb, true)' "$RUNNER_TEMP/finasu/kernel/supercall/supercall.c" || \
              ! grep -Fq '.handle_event = ksu_handle_event_compat' "$RUNNER_TEMP/finasu/kernel/manager/pkg_observer.c"; then
             fail_build 'Linux 4.19 task-work/fsnotify compatibility was not applied.'
           fi

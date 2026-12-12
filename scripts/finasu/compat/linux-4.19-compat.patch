@@ -74,6 +74,18 @@ index 5f6551b..1824b31 100644
 +++ b/kernel/infra/su_mount_ns.c
 @@ -16 +15,0 @@
 -#include <uapi/linux/mount.h>
+diff --git a/kernel/manager/dynamic_manager.c b/kernel/manager/dynamic_manager.c
+index 8c613cb..4578cbb 100644
+--- a/kernel/manager/dynamic_manager.c
++++ b/kernel/manager/dynamic_manager.c
+@@ -14,0 +15 @@
++#include <linux/version.h>
+@@ -639,0 +641 @@ void ksu_dynamic_manager_persist(void)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -640,0 +643,3 @@ void ksu_dynamic_manager_persist(void)
++#else
++    if (task_work_add(tsk, cb, true)) {
++#endif
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index e3f3a02..39c20d6 100644
 --- a/kernel/manager/pkg_observer.c
@@ -129,4 +141,24 @@ index e3f3a02..39c20d6 100644
 +    .handle_inode_event = ksu_handle_inode_event_compat,
 +#else
 +    .handle_event = ksu_handle_event_compat,
++#endif
+diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
+index 0aa3c5f..58ebedd 100644
+--- a/kernel/policy/allowlist.c
++++ b/kernel/policy/allowlist.c
+@@ -542,0 +543 @@ void ksu_persistent_allow_list()
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -543,0 +545,3 @@ void ksu_persistent_allow_list()
++#else
++    if (task_work_add(tsk, cb, true)) {
++#endif
+diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
+index 8624a8e..272f1d9 100644
+--- a/kernel/supercall/supercall.c
++++ b/kernel/supercall/supercall.c
+@@ -133,0 +134 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+@@ -134,0 +136,3 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
++#else
++        if (task_work_add(current, &tw->cb, true)) {
 +#endif
