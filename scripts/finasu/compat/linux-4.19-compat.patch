@@ -143,7 +143,7 @@ index e3f3a02..39c20d6 100644
 +    .handle_event = ksu_handle_event_compat,
 +#endif
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index 0aa3c5f..58ebedd 100644
+index 0aa3c5f..bf85f5d 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
 @@ -542,0 +543 @@ void ksu_persistent_allow_list()
@@ -151,6 +151,12 @@ index 0aa3c5f..58ebedd 100644
 @@ -543,0 +545,3 @@ void ksu_persistent_allow_list()
 +#else
 +    if (task_work_add(tsk, cb, true)) {
++#endif
+@@ -565,0 +570 @@ static void migrate_profile(u32 version, struct app_profile *profile)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
+@@ -566,0 +572,3 @@ static void migrate_profile(u32 version, struct app_profile *profile)
++#else
++        /* fall through */
 +#endif
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8e..272f1d9 100644

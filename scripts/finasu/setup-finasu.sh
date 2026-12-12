@@ -82,6 +82,11 @@ if ! grep -Fq 'task_work_add(current, cb, true)' "$FINASU_KERNEL/manager/pkg_obs
   echo "FinaSU Linux 4.19 task-work/fsnotify compatibility was not applied" >&2
   exit 1
 fi
+if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)' "$FINASU_KERNEL/policy/allowlist.c" || \
+   ! grep -Fq '/* fall through */' "$FINASU_KERNEL/policy/allowlist.c"; then
+  echo "FinaSU Linux 4.19 fallthrough compatibility was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
     core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
     include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
