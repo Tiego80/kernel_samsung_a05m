@@ -92,6 +92,30 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
+          mkdir -p out
+          : > out/configure.log
+
+          report_command_failure() {
+            local status="$1"
+            local line="$2"
+            local command="$3"
+            local pipeline_statuses="$4"
+            trap - ERR
+            {
+              printf 'Command failed at line %s (exit %s; pipeline statuses: %s): %s\n' "$line" "$status" "$pipeline_statuses" "$command"
+              if [[ -s out/build.log ]]; then
+                echo '=== Build log tail ==='
+                tail -n 100 out/build.log
+              elif [[ -s out/configure.log ]]; then
+                echo '=== Configure log tail ==='
+                tail -n 120 out/configure.log
+              fi
+            } > out/failure-summary.txt
+            cat out/failure-summary.txt >&2
+            exit "$status"
+          }
+          trap 'report_command_failure "$?" "$LINENO" "$BASH_COMMAND" "${PIPESTATUS[*]}"' ERR
+
           export ARCH=arm64
           export SUBARCH=arm64
           export KCFLAGS=-w
@@ -114,7 +138,7 @@ jobs:
           "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
 
           echo '=== Defconfig ==='
-          make O=out rsuntk-a05m_defconfig
+          make O=out rsuntk-a05m_defconfig 2>&1 | tee -a out/configure.log
           ./scripts/config --file out/.config \
             --enable KSU \
             --disable KPM \
@@ -135,13 +159,18 @@ jobs:
             --disable KPROBES \
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
-            --disable SND_SOC_MT6359_ACCDET
-          make O=out olddefconfig
+            --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a out/configure.log
+          make O=out olddefconfig 2>&1 | tee -a out/configure.log
+
+          fail_build() {
+            local message="$1"
+            printf '%s\n' "$message" | tee out/failure-summary.txt >&2
+            exit 1
+          }
 
           require_config() {
             if ! grep -qx "$1" out/.config; then
-              echo "Required config missing: $1" >&2
-              exit 1
+              fail_build "Required config missing: $1"
             fi
           }
           require_config 'CONFIG_KSU=y'
@@ -172,12 +201,10 @@ jobs:
           require_config 'CONFIG_WLAN=y'
 
           if grep -q '^CONFIG_LLVM_POLLY=y$' out/.config; then
-            echo 'Polly must remain disabled for clang r383902.' >&2
-            exit 1
+            fail_build 'Polly must remain disabled for clang r383902.'
           fi
           if [[ "$(git -C sukisu_nova rev-parse HEAD)" != '4bec532dd447e2852aa8932afa768255350c103a' ]]; then
-            echo 'SukiSU-Nova source revision is not the pinned builtin commit.' >&2
-            exit 1
+            fail_build 'SukiSU-Nova source revision is not the pinned builtin commit.'
           fi
 
           echo '=== Effective configuration ==='
@@ -185,8 +212,7 @@ jobs:
 
           if grep -Rnw --include='*.c' --include='*.h' \
             'ksu_handle_devpts' fs drivers/input; then
-            echo 'Stale devpts hook found in the A05m kernel sources.' >&2
-            exit 1
+            fail_build 'Stale devpts hook found in the A05m kernel sources.'
           fi
 
           echo '=== Build Image ==='
@@ -258,8 +284,13 @@ jobs:
             if [[ ! -s "$summary" ]]; then
               tail -n 120 out/build.log > "$summary"
             fi
+          elif [[ -s out/configure.log ]]; then
+            grep -nE 'error:|fatal error:|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 30 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 120 out/configure.log > "$summary"
+            fi
           else
-            echo 'The configure/build step failed before out/build.log was created.' > "$summary"
+            echo 'The configure/build step failed before logs were initialized.' > "$summary"
           fi
           cp "$summary" out/failure-summary.txt
           escape_data() {
@@ -324,10 +355,12 @@ jobs:
           name: samsung-a05m-nova-build-failure-diagnostics
           path: |
             out/.config
+            out/configure.log
             out/build.log
             out/failure-summary.txt
             out/vmlinux.symbols
             out/vmlinux.undefined
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
           if-no-files-found: ignore
+          include-hidden-files: true
           retention-days: 14
