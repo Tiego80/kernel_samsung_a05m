@@ -189,7 +189,6 @@ jobs:
           }
           require_nonempty_file out/arch/arm64/boot/Image
           require_nonempty_file out/vmlinux
-          require_nonempty_file out/drivers/kernelsu/kernelsu.o
 
           "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
           for symbol in kernelsu_init ksu_handle_sys_reboot ksu_vfs_read_hook susfs_init; do
