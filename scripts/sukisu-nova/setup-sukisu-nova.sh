@@ -6,14 +6,16 @@ NOVA_DIR="${NOVA_DIR:-$ROOT/sukisu_nova}"
 NOVA_REPO="https://github.com/SukiSU-Nova/SukiSU-Nova.git"
 NOVA_COMMIT="4bec532dd447e2852aa8932afa768255350c103a"
 PATCH="$ROOT/scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch"
+COMPAT_PATCH="$ROOT/scripts/sukisu-nova/0002-linux419-static-call-header.patch"
 
 cd "$ROOT"
 
 if ! sha256sum --check --status <<'EOF'
 64a1b1f7d04f63959b40e0b7d99ef59f1999f3a86c002c0b562b61a8ce976d80  scripts/sukisu-nova/0001-susfs-v2.4-dispatch.patch
+dd7528ceebe394240f3ccd148854f6efaa52d4a08bb11e150a381131e371bae5  scripts/sukisu-nova/0002-linux419-static-call-header.patch
 EOF
 then
-  echo "SukiSU-Nova SUSFS v2.4 dispatch patch checksum mismatch" >&2
+  echo "SukiSU-Nova integration patch checksum mismatch" >&2
   exit 1
 fi
 
@@ -57,7 +59,7 @@ if [[ "$actual_commit" != "$NOVA_COMMIT" ]]; then
 fi
 
 NOVA_KERNEL="$NOVA_DIR/kernel"
-for source_file in Kconfig Makefile ksu_main.c kernel_compat.h \
+for source_file in Kconfig Makefile ksu_main.c kernel_compat.h kernel_includes.h \
     extension/kpm/kpm.c extension/kpm/super_access.c \
     feature/sucompat.c runtime/ksud.c supercall/dispatch.c \
     manager/pkg_observer.c; do
@@ -84,6 +86,21 @@ fi
 
 grep -q 'susfs_parse_sus_path_app_strings' "$NOVA_KERNEL/manager/pkg_observer.c"
 grep -q 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' "$NOVA_KERNEL/supercall/dispatch.c"
+
+# static_call.h is not part of Linux 4.19; Nova does not use static-call APIs
+# directly here, so keep its header include version-gated.
+if grep -q '^#include <linux/static_call.h>$' "$NOVA_KERNEL/kernel_includes.h"; then
+  git -C "$NOVA_DIR" apply --check "$COMPAT_PATCH"
+  git -C "$NOVA_DIR" apply "$COMPAT_PATCH"
+fi
+if ! awk '
+  /#include <linux\/static_call.h>/ && previous ~ /KERNEL_VERSION\(5, 10, 0\)/ { found = 1 }
+  { previous = $0 }
+  END { exit !found }
+' "$NOVA_KERNEL/kernel_includes.h"; then
+  echo "SukiSU-Nova static_call include is not guarded for Linux 4.19" >&2
+  exit 1
+fi
 
 # Pinned builds need only the checked-out SHA. Prevent upstream Kbuild from
 # deepening this checkout and fetching moving remote refs during compilation.

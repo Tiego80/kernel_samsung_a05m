@@ -1,0 +1,14 @@
+diff --git a/kernel/kernel_includes.h b/kernel/kernel_includes.h
+--- a/kernel/kernel_includes.h
++++ b/kernel/kernel_includes.h
+@@ -70,8 +70,10 @@
+ #include <linux/uio.h>
+ #include <linux/utsname.h>
+ #include <linux/version.h>
+ #include <linux/vmalloc.h>
+ #include <linux/tty.h>
+ #include <linux/kref.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #include <linux/static_call.h>
++#endif
+ #include "arch.h"
