@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FINASU_REPO="https://github.com/LyraVoid/FinaSU.git"
+FINASU_COMMIT="e2be5f05de1a1b8e765f8f8729b3965b9fc459fc"
+FINASU_DIR="${FINASU_DIR:-${RUNNER_TEMP:-$ROOT/.cache}/finasu}"
+
+mkdir -p "$(dirname "$FINASU_DIR")"
+if [[ ! -e "$FINASU_DIR" ]]; then
+  mkdir -p "$FINASU_DIR"
+fi
+
+if [[ ! -d "$FINASU_DIR/.git" && ! -f "$FINASU_DIR/.git" ]]; then
+  if [[ -n "$(find "$FINASU_DIR" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+    echo "Refusing to initialize FinaSU in a non-empty directory: $FINASU_DIR" >&2
+    exit 1
+  fi
+  git -C "$FINASU_DIR" init -q
+  git -C "$FINASU_DIR" remote add origin "$FINASU_REPO"
+fi
+
+repo_root="$(git -C "$FINASU_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
+FINASU_REAL="$(realpath "$FINASU_DIR")"
+if [[ "$repo_root" != "$FINASU_REAL" ]]; then
+  echo "FinaSU checkout resolves to an unexpected Git root: $repo_root" >&2
+  exit 1
+fi
+
+remote_url="$(git -C "$FINASU_DIR" remote get-url origin 2>/dev/null || true)"
+if [[ "$remote_url" != "$FINASU_REPO" ]]; then
+  echo "Expected FinaSU origin $FINASU_REPO, got ${remote_url:-<none>}" >&2
+  exit 1
+fi
+
+echo "Fetching pinned FinaSU source $FINASU_COMMIT"
+git -C "$FINASU_DIR" fetch --depth=1 origin "$FINASU_COMMIT"
+git -C "$FINASU_DIR" checkout --force --detach FETCH_HEAD
+actual_commit="$(git -C "$FINASU_DIR" rev-parse HEAD)"
+if [[ "$actual_commit" != "$FINASU_COMMIT" ]]; then
+  echo "Expected FinaSU $FINASU_COMMIT, got $actual_commit" >&2
+  exit 1
+fi
+
+FINASU_KERNEL="$FINASU_DIR/kernel"
+for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
+    tools/check_susfs_inline.sh; do
+  if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
+    echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
+    exit 1
+  fi
+done
+if ! grep -Fq 'config KSU_HOOK_SUSFS_INLINE' "$FINASU_KERNEL/Kconfig"; then
+  echo "Pinned FinaSU source is missing the SUSFS Inline backend" >&2
+  exit 1
+fi
+
+if ! grep -Fq 'source "drivers/kernelsu/Kconfig"' "$ROOT/drivers/Kconfig"; then
+  echo "Kernel drivers/Kconfig does not source drivers/kernelsu/Kconfig" >&2
+  exit 1
+fi
+if ! grep -Eq 'obj-\$\(CONFIG_KSU\)[[:space:]]*\+=[[:space:]]*kernelsu/' "$ROOT/drivers/Makefile"; then
+  echo "Kernel drivers/Makefile does not build drivers/kernelsu/ for CONFIG_KSU" >&2
+  exit 1
+fi
+
+if [[ -e "$ROOT/drivers/kernelsu" && ! -L "$ROOT/drivers/kernelsu" ]]; then
+  echo "Refusing to replace non-symlink drivers/kernelsu" >&2
+  exit 1
+fi
+kernel_target="$(realpath --relative-to="$ROOT/drivers" "$FINASU_KERNEL")"
+ln -sfn "$kernel_target" "$ROOT/drivers/kernelsu"
+
+[[ -f "$ROOT/drivers/kernelsu/Kconfig" ]]
+[[ -f "$ROOT/drivers/kernelsu/Kbuild" ]]
+[[ "$(git -C "$FINASU_DIR" rev-parse HEAD)" == "$FINASU_COMMIT" ]]
+
+printf 'FinaSU v2.0.2 pinned: %s\n' "$actual_commit"
+printf 'SUSFS Inline checker: %s\n' "$ROOT/drivers/kernelsu/tools/check_susfs_inline.sh"

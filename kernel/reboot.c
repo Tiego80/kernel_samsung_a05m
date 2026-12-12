@@ -323,8 +323,10 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 	int ret = 0;
 
 	pid_ns = task_active_pid_ns(current);
-#ifdef CONFIG_KSU
-	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	ret = ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+	if (ret != -EINVAL)
+		return ret;
 #endif
 
 	/* We only trust the superuser with rebooting the system. */

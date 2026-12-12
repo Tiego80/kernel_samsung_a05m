@@ -1908,25 +1908,73 @@ out_ret:
 	return retval;
 }
 
-#ifdef CONFIG_KSU
-extern bool ksu_execveat_hook __read_mostly;
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
 extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,
-			void *envp, int *flags);
+			       void *envp, int *flags);
 extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
-				 void *argv, void *envp, int *flags);
+					void *argv, void *envp, int *flags);
+extern int ksu_handle_post_execveat_sucompat(int *fd, struct filename **filename_ptr,
+					     void *argv, void *envp, int *flags,
+					     int *retval);
+extern int ksu_setup_preinit_file(struct filename **filename_ptr,
+				  struct user_arg_ptr *argv_user);
+extern int ksu_preinit_handle_post_execveat(int *fd, struct filename **filename_ptr,
+					    void *argv_user, void *envp_user,
+					    int *flags, int *retval,
+					    int *preinit_fd);
 #endif
 static int do_execveat_common(int fd, struct filename *filename,
 			      struct user_arg_ptr argv,
 			      struct user_arg_ptr envp,
-			      int flags)
+			      int flags, bool execveat)
 {
-#ifdef CONFIG_KSU
-	if (unlikely(ksu_execveat_hook))
-		ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	struct filename *original_filename;
+	bool preinit_swapped;
+	int hook_ret;
+	int preinit_fd;
+	int retval;
+
+	if (execveat)
+		hook_ret = ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 	else
-		ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
-#endif
+		hook_ret = ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
+
+	original_filename = filename;
+	preinit_fd = ksu_setup_preinit_file(&filename, &argv);
+	preinit_swapped = filename != original_filename;
+
+	/* Keep one reference for the post-exec handlers.  __do_execve_file()
+	 * consumes the reference passed to it on both success and failure. */
+	if (filename && !IS_ERR(filename))
+		filename->refcnt++;
+
+	retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
+	if (preinit_swapped) {
+		if (ksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp,
+						     &flags, &retval, &preinit_fd)) {
+			/* The runner could not execute; retry with init itself. */
+			retval = __do_execve_file(fd, filename, argv, envp, flags, NULL);
+		} else if (filename == original_filename) {
+			/* The first exec consumed the replacement, not this name. */
+			putname(filename);
+		} else {
+			/* Defensive cleanup if the preinit hook did not restore it. */
+			if (filename && !IS_ERR(filename))
+				putname(filename);
+			if (original_filename && !IS_ERR(original_filename))
+				putname(original_filename);
+		}
+	} else if (filename && !IS_ERR(filename)) {
+		if (hook_ret == 0)
+			ksu_handle_post_execveat_sucompat(&fd, &filename, &argv,
+							  &envp, &flags, &retval);
+		putname(filename);
+	}
+	return retval;
+#else
 	return __do_execve_file(fd, filename, argv, envp, flags, NULL);
+#endif
 }
 
 int do_execve_file(struct file *file, void *__argv, void *__envp)
@@ -1943,7 +1991,7 @@ int do_execve(struct filename *filename,
 {
 	struct user_arg_ptr argv = { .ptr.native = __argv };
 	struct user_arg_ptr envp = { .ptr.native = __envp };
-	return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);
+	return do_execveat_common(AT_FDCWD, filename, argv, envp, 0, false);
 }
 
 int do_execveat(int fd, struct filename *filename,
@@ -1954,7 +2002,7 @@ int do_execveat(int fd, struct filename *filename,
 	struct user_arg_ptr argv = { .ptr.native = __argv };
 	struct user_arg_ptr envp = { .ptr.native = __envp };
 
-	return do_execveat_common(fd, filename, argv, envp, flags);
+	return do_execveat_common(fd, filename, argv, envp, flags, true);
 }
 
 #ifdef CONFIG_COMPAT
@@ -1970,7 +2018,7 @@ static int compat_do_execve(struct filename *filename,
 		.is_compat = true,
 		.ptr.compat = __envp,
 	};
-	return do_execveat_common(AT_FDCWD, filename, argv, envp, 0);
+	return do_execveat_common(AT_FDCWD, filename, argv, envp, 0, false);
 }
 
 static int compat_do_execveat(int fd, struct filename *filename,
@@ -1986,7 +2034,7 @@ static int compat_do_execveat(int fd, struct filename *filename,
 		.is_compat = true,
 		.ptr.compat = __envp,
 	};
-	return do_execveat_common(fd, filename, argv, envp, flags);
+	return do_execveat_common(fd, filename, argv, envp, flags, true);
 }
 #endif
 

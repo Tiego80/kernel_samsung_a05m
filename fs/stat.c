@@ -182,6 +182,9 @@ EXPORT_SYMBOL(vfs_getattr);
  *
  * 0 will be returned on success, and a -ve error code if unsuccessful.
  */
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+extern void ksu_handle_vfs_fstat(int fd, loff_t *size);
+#endif
 int vfs_statx_fd(unsigned int fd, struct kstat *stat,
 		 u32 request_mask, unsigned int query_flags)
 {
@@ -195,6 +198,10 @@ int vfs_statx_fd(unsigned int fd, struct kstat *stat,
 	if (f.file) {
 		error = vfs_getattr(&f.file->f_path, stat,
 				    request_mask, query_flags);
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+		if (!error)
+			ksu_handle_vfs_fstat(fd, &stat->size);
+#endif
 		fdput(f);
 	}
 	return error;
@@ -216,8 +223,8 @@ EXPORT_SYMBOL(vfs_statx_fd);
  *
  * 0 will be returned on success, and a -ve error code if unsuccessful.
  */
-#ifdef CONFIG_KSU
-extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
 #endif
 int vfs_statx(int dfd, const char __user *filename, int flags,
 	      struct kstat *stat, u32 request_mask)
@@ -225,9 +232,8 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 	struct path path;
 	int error = -EINVAL;
 	unsigned int lookup_flags = LOOKUP_FOLLOW | LOOKUP_AUTOMOUNT;
-
-#ifdef CONFIG_KSU
-	ksu_handle_stat(&dfd, &filename, &flags);
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	struct filename *name;
 #endif
 	if ((flags & ~(AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT |
 		       AT_EMPTY_PATH | KSTAT_QUERY_FLAGS)) != 0)
@@ -240,8 +246,18 @@ int vfs_statx(int dfd, const char __user *filename, int flags,
 	if (flags & AT_EMPTY_PATH)
 		lookup_flags |= LOOKUP_EMPTY;
 
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	name = getname_flags(filename, lookup_flags, NULL);
+	if (IS_ERR(name))
+		return PTR_ERR(name);
+	ksu_handle_stat(&dfd, &name, &flags);
+#endif
 retry:
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	error = user_path_at_filename(dfd, name, lookup_flags, &path);
+#else
 	error = user_path_at(dfd, filename, lookup_flags, &path);
+#endif
 	if (error)
 		goto out;
 
@@ -252,6 +268,9 @@ retry:
 		goto retry;
 	}
 out:
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	putname(name);
+#endif
 	return error;
 }
 EXPORT_SYMBOL(vfs_statx);

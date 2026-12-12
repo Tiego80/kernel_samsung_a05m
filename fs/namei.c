@@ -2849,6 +2849,21 @@ int path_pts(struct path *path)
 }
 #endif
 
+/*
+ * filename_lookup() consumes the filename reference it is given.  Keep a
+ * caller-owned reference so callers can retry the lookup with the same
+ * (possibly rewritten) kernel pathname.
+ */
+int user_path_at_filename(int dfd, struct filename *name, unsigned flags,
+			   struct path *path)
+{
+	if (IS_ERR_OR_NULL(name))
+		return name ? PTR_ERR(name) : -EINVAL;
+
+	name->refcnt++;
+	return filename_lookup(dfd, name, flags, path, NULL);
+}
+
 int user_path_at_empty(int dfd, const char __user *name, unsigned flags,
 		 struct path *path, int *empty)
 {

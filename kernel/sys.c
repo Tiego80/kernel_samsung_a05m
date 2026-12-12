@@ -643,6 +643,9 @@ SYSCALL_DEFINE1(setuid, uid_t, uid)
  * This function implements a generic ability to update ruid, euid,
  * and suid.  This allows you to implement the 4.4 compatible seteuid().
  */
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
+#endif
 long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 {
 	struct user_namespace *ns = current_user_ns();
@@ -701,7 +704,18 @@ long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)
 	if (retval < 0)
 		goto error;
 
+#ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
+	{
+		uid_t old_uid = current_uid().val;
+
+		retval = commit_creds(new);
+		if (!retval)
+			ksu_handle_setresuid(old_uid, current_uid().val, current_uid().val);
+		return retval;
+	}
+#else
 	return commit_creds(new);
+#endif
 
 error:
 	abort_creds(new);

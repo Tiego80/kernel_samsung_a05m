@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Linux 4.19.325 · SukiSU-Nova builtin + SUSFS v2.3.0 · KPM disabled
+    name: Linux 4.19.325 · FinaSU v2.0.2 Built-In + SUSFS v2.3.0 Inline
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -85,8 +85,10 @@ jobs:
             echo "GCC_BIN=$GCC_BIN"
           } >> "$GITHUB_ENV"
 
-      - name: Integrate pinned SukiSU-Nova builtin + SUSFS v2.3.0 (KPM disabled)
-        run: bash scripts/sukisu-nova/setup-sukisu-nova.sh
+      - name: Integrate pinned FinaSU v2.0.2 Built-In + SUSFS Inline
+        env:
+          FINASU_DIR: ${{ runner.temp }}/finasu
+        run: bash scripts/finasu/setup-finasu.sh
 
       - name: Configure and build Image
         shell: bash
@@ -144,8 +146,13 @@ jobs:
           echo '=== Defconfig ==='
           make O=out rsuntk-a05m_defconfig 2>&1 | tee -a out/configure.log
           ./scripts/config --file out/.config \
+            --enable MODULES \
             --enable KSU \
-            --disable KPM \
+            --enable KSU_HOOK_SUSFS_INLINE \
+            --enable KPROBES \
+            --enable HAVE_KPROBES \
+            --enable EXT4_FS \
+            --enable THREAD_INFO_IN_TASK \
             --enable KSU_SUSFS \
             --enable KSU_SUSFS_SUS_PATH \
             --enable KSU_SUSFS_SUS_MOUNT \
@@ -159,8 +166,7 @@ jobs:
             --disable KSU_SUSFS_PRIORITY_UID_FILTER \
             --enable DEBUG_KERNEL \
             --enable KALLSYMS \
-            --disable KALLSYMS_ALL \
-            --disable KPROBES \
+            --enable KALLSYMS_ALL \
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
             --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a out/configure.log
@@ -177,8 +183,10 @@ jobs:
               fail_build "Required config missing: $1"
             fi
           }
+          require_config 'CONFIG_MODULES=y'
           require_config 'CONFIG_KSU=y'
-          require_config '# CONFIG_KPM is not set'
+          require_config 'CONFIG_KSU_HOOK_SUSFS_INLINE=y'
+          require_config '# CONFIG_KSU_HOOK_TRACEPOINT is not set'
           require_config 'CONFIG_KSU_SUSFS=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
@@ -191,9 +199,11 @@ jobs:
           require_config '# CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set'
           require_config 'CONFIG_DEBUG_KERNEL=y'
           require_config 'CONFIG_KALLSYMS=y'
-          require_config '# CONFIG_KALLSYMS_ALL is not set'
-          # HAVE_KPROBES is an architecture capability; KPROBES=n disables the feature.
-          require_config '# CONFIG_KPROBES is not set'
+          require_config 'CONFIG_KALLSYMS_ALL=y'
+          require_config 'CONFIG_HAVE_KPROBES=y'
+          require_config 'CONFIG_KPROBES=y'
+          require_config 'CONFIG_EXT4_FS=y'
+          require_config 'CONFIG_THREAD_INFO_IN_TASK=y'
           require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
           require_config '# CONFIG_LLVM_POLLY is not set'
           require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
@@ -203,16 +213,38 @@ jobs:
           require_config 'CONFIG_MTK_COMBO=y'
           require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
           require_config 'CONFIG_WLAN=y'
+          if grep -Eq '^CONFIG_KPM=[ym]$' out/.config; then
+            fail_build 'KPM must not be enabled in the FinaSU build.'
+          fi
+          if grep -R -n -E '^[[:space:]]*(menuconfig|config)[[:space:]]+KPM([[:space:]]|$)|CONFIG_KPM[[:space:]]*=|sukisu_kpm_bridge|do_kpm|ksu_extension_kpm_' \
+            "$RUNNER_TEMP/finasu/kernel" \
+            --include='Kconfig*' --include='*.c' --include='*.h' --include='Kbuild' --include='Makefile'; then
+            fail_build 'Unexpected KPM config or bridge found in the pinned FinaSU source.'
+          fi
 
           if grep -q '^CONFIG_LLVM_POLLY=y$' out/.config; then
             fail_build 'Polly must remain disabled for clang r383902.'
           fi
-          if [[ "$(git -C sukisu_nova rev-parse HEAD)" != '4bec532dd447e2852aa8932afa768255350c103a' ]]; then
-            fail_build 'SukiSU-Nova source revision is not the pinned builtin commit.'
+          if [[ "$(git -C "$RUNNER_TEMP/finasu" rev-parse HEAD)" != 'e2be5f05de1a1b8e765f8f8729b3965b9fc459fc' ]]; then
+            fail_build 'FinaSU source revision is not the pinned v2.0.2 commit.'
+          fi
+          sh "$RUNNER_TEMP/finasu/kernel/tools/check_susfs_inline.sh" "$PWD"
+
+          echo '=== Install target UAPI headers for FinaSU preinit ==='
+          make O=out headers_install INSTALL_HDR_PATH="$PWD/out/usr" 2>&1 | tee -a out/configure.log
+          if [[ ! -s out/usr/include/linux/unistd.h ]]; then
+            fail_build 'Target UAPI headers were not installed at out/usr/include/linux/unistd.h.'
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_(KSU|KPM|DEBUG_KERNEL|KALLSYMS|KPROBES|HAVE_KPROBES|KSU_SUSFS[^=]*|MTK_COMBO(_BT|_WIFI|_CHIP_CONSYS_6768)?|WLAN|LLVM_POLLY|SND_SOC_MT635[79]_ACCDET)=|# CONFIG_(KPM|KALLSYMS_ALL|KPROBES|HAVE_KPROBES|KSU_SUSFS_PRIORITY_UID_FILTER) is not set$)' out/.config || true
+          grep -E '^(CONFIG_KSU=|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|CONFIG_HAVE_KPROBES=|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_KPM=|# CONFIG_KPM )' out/.config | tee out/effective-config-snippet.txt
+          if grep -qx '# CONFIG_KPM is not set' out/.config; then
+            echo 'KPM status: CONFIG_KPM=n; KPM disabled' | tee -a out/effective-config-snippet.txt
+          elif grep -q '^CONFIG_KPM=' out/.config; then
+            fail_build 'Unexpected active CONFIG_KPM value in the effective configuration.'
+          else
+            echo 'KPM status: N/A; no CONFIG_KPM symbol or KPM bridge exists in the pinned FinaSU source' | tee -a out/effective-config-snippet.txt
+          fi
 
           if grep -Rnw --include='*.c' --include='*.h' \
             'ksu_handle_devpts' fs drivers/input; then
@@ -220,7 +252,12 @@ jobs:
           fi
 
           echo '=== Build Image ==='
-          make O=out -j"$(nproc)" Image 2>&1 | tee out/build.log
+          make O=out -j"$(nproc)" \
+            KSU_REQUIRE_PREINIT=1 \
+            KSU_EXPECTED_SIZE2=0x02cc \
+            KSU_EXPECTED_HASH2=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458 \
+            KSU_SECOND_SIGNATURE_RELEASE=1 \
+            Image 2>&1 | tee out/build.log
 
           require_nonempty_file() {
             if [[ ! -s "$1" ]]; then
@@ -237,22 +274,24 @@ jobs:
           "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
           required_symbols=(
             kernelsu_init
-            ksu_handle_sys_reboot
+            ksu_handle_input_handle_event
             ksu_handle_execveat
             ksu_handle_execveat_sucompat
-            ksu_execveat_hook
+            ksu_handle_post_execveat_sucompat
+            ksu_setup_preinit_file
+            ksu_preinit_handle_post_execveat
             ksu_handle_faccessat
             ksu_handle_stat
-            ksu_vfs_read_hook
-            ksu_handle_vfs_read
-            ksu_input_hook
-            ksu_handle_input_handle_event
+            ksu_handle_sys_read
+            ksu_handle_vfs_fstat
+            ksu_handle_sys_reboot
+            ksu_handle_setresuid
             susfs_init
             susfs_get_non_sus_mnt_id_from_mnt
           )
           for symbol in "${required_symbols[@]}"; do
             if ! grep -q "$symbol" out/vmlinux.symbols; then
-              message="Expected linked SukiSU-Nova/SUSFS symbol missing from vmlinux: $symbol"
+              message="Expected linked FinaSU/SUSFS symbol missing from vmlinux: $symbol"
               echo "$message" | tee out/failure-summary.txt >&2
               echo "::error title=Kernel symbol verification::$message"
               exit 1
@@ -268,7 +307,7 @@ jobs:
           fi
 
           if grep -E '[[:space:]](sukisu_kpm_bridge|do_kpm|ksu_extension_kpm_[[:alnum:]_]+)$' out/vmlinux.symbols; then
-            message='A KPM bridge or handler symbol was linked into the Step A kernel.'
+            message='Unexpected KPM bridge/handler symbol in the FinaSU image.'
             echo "$message" | tee out/failure-summary.txt >&2
             echo "::error title=KPM exclusion verification::$message"
             exit 1
@@ -321,34 +360,38 @@ jobs:
           set -Eeuo pipefail
           mkdir -p artifacts
           cp -v out/arch/arm64/boot/Image artifacts/Image
+          cp -v out/effective-config-snippet.txt artifacts/effective-config.txt
           {
             echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
             echo 'Kernel: Linux 4.19.325, non-GKI'
             echo 'Defconfig: rsuntk-a05m_defconfig'
-            echo 'Status: CI-only; on-device boot has not been confirmed for this Nova build'
-            echo 'SukiSU-Nova: builtin commit 4bec532dd447e2852aa8932afa768255350c103a'
-            echo 'SUSFS: v2.3.0 NON-GKI; restored from the same-tree boot-confirmed KernelSU-Next baseline'
-            echo 'SUSFS: v2.4-only sus-path UID-filter dispatch/code omitted; priority UID filter disabled'
-            echo 'KPM: CONFIG_KPM=n; KSU_CAN_USE_KPM compile path gated off; no KPM bridge linked'
-            echo 'Hooks: existing A05m manual exec/faccessat/stat/read/input/reboot hooks retained; CONFIG_KPROBES=n as in the boot-confirmed v2.3 configuration'
-            echo 'Build pin: exact Nova SHA; upstream Kbuild shallow auto-fetch disabled by a build-metadata-only patch'
+            echo 'Status: CI only—not boot-validated; on-device boot has not been confirmed for this FinaSU build'
+            echo 'FinaSU: v2.0.2 Built-In, commit e2be5f05de1a1b8e765f8f8729b3965b9fc459fc'
+            echo 'Hook backend: CONFIG_KSU_HOOK_SUSFS_INLINE=y; direct hooks checked and linked'
+            echo 'SUSFS: v2.3.0 NON-GKI; v2.4-only priority UID-filter option disabled'
+            echo 'Config: see effective-config.txt, captured from out/.config after olddefconfig'
+            echo 'Preinit: KSU_REQUIRE_PREINIT=1; target UAPI headers installed before Image build'
+            echo 'KPM: N/A; the pinned FinaSU source has no KPM integration or bridge'
+            echo 'Manager cert pin: second release slot from FinaSU docs, size 0x02cc, SHA-256 2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458; APK asset itself was not verified'
+            echo 'Build pin: exact FinaSU SHA; no moving branch ref used'
             echo 'Connectivity: existing MTK_COMBO_BT, MTK_COMBO_WIFI, and WLAN settings retained; no connectivity toggles applied'
             echo "Kernel source revision: $(git rev-parse HEAD)"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-sukisu-nova-builtin-susfs-v2.3.0-nokpm.zip Image build-info.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-finasu-v2.0.2-susfs-v2.3.0-inline.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-nova-builtin-susfs-v2.3.0-nokpm
+          name: samsung-a05m-linux-4.19-finasu-v2.0.2-susfs-v2.3.0-inline
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-sukisu-nova-builtin-susfs-v2.3.0-nokpm.zip
+            artifacts/kernel-samsung-a05m-finasu-v2.0.2-susfs-v2.3.0-inline.zip
             artifacts/build-info.txt
+            artifacts/effective-config.txt
           if-no-files-found: error
           retention-days: 30
 
@@ -356,7 +399,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-nova-build-failure-diagnostics
+          name: samsung-a05m-finasu-build-failure-diagnostics
           path: |
             out/.config
             out/configure.log
