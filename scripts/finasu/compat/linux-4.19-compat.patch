@@ -38,3 +38,23 @@ index d41b42e..945519d 100644
 @@ -24 +24 @@
 -static_assert(1 == 0, "Unsupported architecture!");
 +_Static_assert(1 == 0, "Unsupported architecture!");
+diff --git a/kernel/infra/file_wrapper.c b/kernel/infra/file_wrapper.c
+index d23a465..698285c 100644
+--- a/kernel/infra/file_wrapper.c
++++ b/kernel/infra/file_wrapper.c
+@@ -88,0 +89 @@ static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+@@ -105,0 +107 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
++#endif
+@@ -311,0 +314 @@ static ssize_t ksu_wrapper_copy_file_range(struct file *file_in, loff_t pos_in,
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+@@ -324,0 +328 @@ static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in,
++#endif
+@@ -364,0 +369 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
+@@ -365,0 +371 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
++#endif
+@@ -395,0 +402 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+@@ -396,0 +404 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
++#endif
