@@ -18,6 +18,123 @@ index a3bdb0b..8527cb1 100644
 +_Static_assert(sizeof(struct ksu_netisolate_policies) == 2064, "netisolate policies ABI drift");
 +_Static_assert(sizeof(struct ksu_netisolate_event) == 40, "netisolate event ABI drift");
 +_Static_assert(sizeof(struct ksu_netisolate_events) == 2576, "netisolate events ABI drift");
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index c504ad6..3c1e7a3 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -47,0 +48,10 @@
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++#define KSU_SELINUX_STATUS_LOCK() mutex_lock(&selinux_state.ss->status_lock)
++#define KSU_SELINUX_STATUS_UNLOCK() mutex_unlock(&selinux_state.ss->status_lock)
++#define KSU_SELINUX_STATUS_PAGE (selinux_state.ss->status_page)
++#else
++#define KSU_SELINUX_STATUS_LOCK() mutex_lock(&selinux_state.status_lock)
++#define KSU_SELINUX_STATUS_UNLOCK() mutex_unlock(&selinux_state.status_lock)
++#define KSU_SELINUX_STATUS_PAGE (selinux_state.status_page)
++#endif
++
+@@ -83 +93 @@ static write_op_fn *selinux_write_op;
+-static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
++static int security_context_to_sid_with_policy(ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
+@@ -85 +95 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+-static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
++static int security_sid_to_context_with_policy(ksu_selinux_policy *policy, u32 sid, char **scontext,
+@@ -88 +98 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+-static void security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
++static void security_compute_av_user_with_policy(ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
+@@ -457 +467 @@ static void initialize_fake_status(void)
+-    mutex_lock(&selinux_state.status_lock);
++    KSU_SELINUX_STATUS_LOCK();
+@@ -460 +470 @@ static void initialize_fake_status(void)
+-    if (!selinux_state.status_page) {
++    if (!KSU_SELINUX_STATUS_PAGE) {
+@@ -465 +475 @@ static void initialize_fake_status(void)
+-    struct selinux_kernel_status *status = page_address(selinux_state.status_page);
++    struct selinux_kernel_status *status = page_address(KSU_SELINUX_STATUS_PAGE);
+@@ -501 +511 @@ out:
+-    mutex_unlock(&selinux_state.status_lock);
++    KSU_SELINUX_STATUS_UNLOCK();
+@@ -784 +794 @@ void __exit ksu_selinux_hide_exit()
+-    mutex_lock(&selinux_state.status_lock);
++    KSU_SELINUX_STATUS_LOCK();
+@@ -788 +798 @@ void __exit ksu_selinux_hide_exit()
+-    mutex_unlock(&selinux_state.status_lock);
++    KSU_SELINUX_STATUS_UNLOCK();
+@@ -926 +936 @@ out:
+-static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
++static int security_context_to_sid_with_policy(ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
+@@ -929 +939 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+-    struct selinux_policy *orig_policy;
++    ksu_selinux_policy *orig_policy;
+@@ -950 +960 @@ retry:
+-    rcu_read_lock();
++    ksu_policy_read_lock();
+@@ -953 +963 @@ retry:
+-    orig_policy = rcu_dereference(selinux_state.policy);
++    orig_policy = ksu_policy_current();
+@@ -980 +990 @@ retry:
+-        rcu_read_unlock();
++        ksu_policy_read_unlock();
+@@ -986 +996 @@ out_unlock:
+-    rcu_read_unlock();
++    ksu_policy_read_unlock();
+@@ -1070 +1080 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+-    struct selinux_policy *policy;
++    ksu_selinux_policy *policy;
+@@ -1085,2 +1095,2 @@ retry:
+-    rcu_read_lock();
+-    policy = rcu_dereference(selinux_state.policy);
++    ksu_policy_read_lock();
++    policy = ksu_policy_current();
+@@ -1097 +1107 @@ retry:
+-        rcu_read_unlock();
++        ksu_policy_read_unlock();
+@@ -1103 +1113 @@ out_unlock:
+-    rcu_read_unlock();
++    ksu_policy_read_unlock();
+@@ -1160,0 +1171,9 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++static int sidtab_entry_to_string(struct policydb *p, struct context *context, char **scontext,
++                                  u32 *scontext_len)
++{
++    if (!context)
++        return -EINVAL;
++    return context_struct_to_string(p, context, scontext, scontext_len);
++}
++#else
+@@ -1173,0 +1193 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
++#endif
+@@ -1175 +1195 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+-static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
++static int security_sid_to_context_with_policy(ksu_selinux_policy *policy, u32 sid, char **scontext,
+@@ -1179,0 +1200,3 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    struct context *context;
++#else
+@@ -1180,0 +1204 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
++#endif
+@@ -1192,0 +1217,9 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    context = sidtab_search(sidtab, sid);
++    if (!context) {
++        pr_err("SELinux: %s:  unrecognized SID %d\n", __func__, sid);
++        rc = -EINVAL;
++        goto out_unlock;
++    }
++    rc = sidtab_entry_to_string(policydb, context, scontext, scontext_len);
++#else
+@@ -1199,2 +1231,0 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+-    // removed: only_invalid
+-
+@@ -1201,0 +1233,2 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
++#endif
++    // removed: only_invalid
+@@ -1207 +1240 @@ out_unlock:
+-static void avd_init(struct selinux_policy *policy, struct av_decision *avd)
++static void avd_init(ksu_selinux_policy *policy, struct av_decision *avd)
+@@ -1548 +1581 @@ static void context_struct_compute_av(struct policydb *policydb, struct context
+-static void __nocfi security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
++static void __nocfi security_compute_av_user_with_policy(ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
 index 878eb37..4335897 100644
 --- a/kernel/feature/sucompat.c
@@ -31,6 +148,36 @@ index 2880de6..a4f1c6c 100644
 @@ -26 +26 @@
 -static_assert(sizeof(struct ksu_uts_view_config) == 972, "uts_view ABI drift");
 +_Static_assert(sizeof(struct ksu_uts_view_config) == 972, "uts_view ABI drift");
+diff --git a/kernel/include/ksu.h b/kernel/include/ksu.h
+index ed70865..3c2d25f 100644
+--- a/kernel/include/ksu.h
++++ b/kernel/include/ksu.h
+@@ -6,0 +7 @@
++#include "selinux/policy_compat.h"
+@@ -21 +22 @@ extern bool ksu_bundled;
+-extern struct selinux_policy *backup_sepolicy;
++extern ksu_selinux_policy *backup_sepolicy;
+diff --git a/kernel/include/selinux/policy_compat.h b/kernel/include/selinux/policy_compat.h
+new file mode 100644
+index 0000000..048c16f
+--- /dev/null
++++ b/kernel/include/selinux/policy_compat.h
+@@ -0,0 +1,15 @@
++#ifndef __KSU_SELINUX_POLICY_COMPAT_H
++#define __KSU_SELINUX_POLICY_COMPAT_H
++
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++struct selinux_ss;
++typedef struct selinux_ss ksu_selinux_policy;
++#define KSU_SELINUX_POLICY_IS_SS 1
++#else
++struct selinux_policy;
++typedef struct selinux_policy ksu_selinux_policy;
++#endif
++
++#endif
 diff --git a/kernel/include/util.h b/kernel/include/util.h
 index d41b42e..945519d 100644
 --- a/kernel/include/util.h
@@ -165,6 +312,404 @@ index 10d0326..bc7018c 100644
 @@ -103,0 +104 @@ static void disable_seccomp(void)
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
 @@ -104,0 +106 @@ static void disable_seccomp(void)
++#endif
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+index 569ab15..6e5f3c1 100644
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -6,0 +7 @@
++#include <linux/mutex.h>
+@@ -14,0 +16 @@
++#include "ss/sidtab.h"
+@@ -18 +20,17 @@
+-struct selinux_policy *backup_sepolicy;
++ksu_selinux_policy *backup_sepolicy;
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++static DEFINE_MUTEX(ksu_policy_update_mutex);
++#endif
++
++static void ksu_destroy_backup_policy(ksu_selinux_policy *policy)
++{
++    if (!policy)
++        return;
++    if (policy->sidtab) {
++        sidtab_destroy(policy->sidtab);
++        kfree(policy->sidtab);
++        policy->sidtab = NULL;
++    }
++    ksu_destroy_sepolicy(policy);
++}
+@@ -52 +70 @@ void apply_kernelsu_rules()
+-    struct selinux_policy *pol, *old_pol;
++    ksu_selinux_policy *pol, *old_pol, *backup = NULL;
+@@ -53,0 +72,2 @@ void apply_kernelsu_rules()
++    u32 seqno;
++    int ret;
+@@ -58,0 +79,8 @@ void apply_kernelsu_rules()
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    mutex_lock(&ksu_policy_update_mutex);
++    old_pol = ksu_snapshot_sepolicy();
++    if (IS_ERR(old_pol)) {
++        pr_err("failed to snapshot SELinux policy: %ld\n", PTR_ERR(old_pol));
++        goto out_unlock;
++    }
++#else
+@@ -60 +87,0 @@ void apply_kernelsu_rules()
+-
+@@ -62,4 +89,6 @@ void apply_kernelsu_rules()
+-    backup_sepolicy = ksu_dup_sepolicy(old_pol);
+-    if (IS_ERR(backup_sepolicy)) {
+-        pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup_sepolicy));
+-        backup_sepolicy = NULL;
++#endif
++
++    backup = ksu_dup_sepolicy(old_pol);
++    if (IS_ERR(backup)) {
++        pr_err("failed to create backup sepolicy: %ld\n", PTR_ERR(backup));
++        backup = NULL;
+@@ -67,2 +96,3 @@ void apply_kernelsu_rules()
+-        backup_sepolicy->sidtab = kzalloc(sizeof(*backup_sepolicy->sidtab), GFP_KERNEL);
+-        if (!backup_sepolicy->sidtab) {
++        struct sidtab *backup_sidtab = kzalloc(sizeof(*backup_sidtab), GFP_KERNEL);
++
++        if (!backup_sidtab) {
+@@ -70,2 +100,2 @@ void apply_kernelsu_rules()
+-            ksu_destroy_sepolicy(backup_sepolicy);
+-            backup_sepolicy = NULL;
++            ksu_destroy_sepolicy(backup);
++            backup = NULL;
+@@ -73 +103,2 @@ void apply_kernelsu_rules()
+-            int ret = policydb_load_isids(&backup_sepolicy->policydb, backup_sepolicy->sidtab);
++            backup->sidtab = backup_sidtab;
++            ret = policydb_load_isids(&backup->policydb, backup_sidtab);
+@@ -76,3 +107,5 @@ void apply_kernelsu_rules()
+-                kfree(backup_sepolicy->sidtab);
+-                ksu_destroy_sepolicy(backup_sepolicy);
+-                backup_sepolicy = NULL;
++                sidtab_destroy(backup_sidtab);
++                kfree(backup_sidtab);
++                backup->sidtab = NULL;
++                ksu_destroy_sepolicy(backup);
++                backup = NULL;
+@@ -80 +113 @@ void apply_kernelsu_rules()
+-                pr_info("backup sepolicy success! latest_granting=%d\n", backup_sepolicy->latest_granting);
++                pr_info("backup sepolicy success! latest_granting=%d\n", backup->latest_granting);
+@@ -83,0 +117 @@ void apply_kernelsu_rules()
++
+@@ -87 +121 @@ void apply_kernelsu_rules()
+-        goto out_unlock;
++        goto out_discard_backup;
+@@ -177,0 +212,11 @@ void apply_kernelsu_rules()
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    ret = ksu_install_sepolicy(pol, old_pol->latest_granting, &seqno);
++    if (ret) {
++        pr_err("failed to install FinaSU SELinux policy: %d\n", ret);
++        ksu_destroy_sepolicy(pol);
++        goto out_discard_backup;
++    }
++    ksu_destroy_sepolicy(pol);
++    ksu_destroy_sepolicy(old_pol);
++    old_pol = NULL;
++#else
+@@ -179,0 +225 @@ void apply_kernelsu_rules()
++    seqno = pol->latest_granting;
+@@ -180,0 +227,6 @@ void apply_kernelsu_rules()
++#endif
++
++    if (backup) {
++        backup_sepolicy = backup;
++        backup = NULL;
++    }
+@@ -185 +237 @@ void apply_kernelsu_rules()
+-    reset_avc_cache(pol->latest_granting);
++    reset_avc_cache(seqno);
+@@ -188,0 +241,7 @@ void apply_kernelsu_rules()
++#endif
++    goto out_unlock;
++
++out_discard_backup:
++    ksu_destroy_backup_policy(backup);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    ksu_destroy_sepolicy(old_pol);
+@@ -190,0 +250,3 @@ out_unlock:
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    mutex_unlock(&ksu_policy_update_mutex);
++#else
+@@ -191,0 +254 @@ out_unlock:
++#endif
+@@ -461 +524 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+-    struct selinux_policy *pol, *old_pol;
++    ksu_selinux_policy *pol, *old_pol;
+@@ -467,0 +531 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++    u32 seqno;
+@@ -490,0 +555,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    mutex_lock(&ksu_policy_update_mutex);
++    old_pol = ksu_snapshot_sepolicy();
++    if (IS_ERR(old_pol)) {
++        ret = PTR_ERR(old_pol);
++        pr_err("ksu_snapshot_sepolicy err: %d\n", ret);
++        goto out_unlock;
++    }
++#else
+@@ -492 +564,0 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+-
+@@ -493,0 +566,2 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++#endif
++
+@@ -549,0 +624,11 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    ret = ksu_install_sepolicy(pol, old_pol->latest_granting, &seqno);
++    if (ret) {
++        pr_err("failed to install FinaSU SELinux policy: %d\n", ret);
++        goto out_drop_new_policy;
++    }
++    ksu_destroy_sepolicy(pol);
++    pol = NULL;
++    ksu_destroy_sepolicy(old_pol);
++    old_pol = NULL;
++#else
+@@ -551,0 +637 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++    seqno = pol->latest_granting;
+@@ -552,0 +639 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
++#endif
+@@ -557 +644 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
+-    reset_avc_cache(pol->latest_granting);
++    reset_avc_cache(seqno);
+@@ -567,0 +655,5 @@ out_unlock:
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    if (!IS_ERR_OR_NULL(old_pol))
++        ksu_destroy_sepolicy(old_pol);
++    mutex_unlock(&ksu_policy_update_mutex);
++#else
+@@ -568,0 +661 @@ out_unlock:
++#endif
+diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
+index 569a003..3ffd3ba 100644
+--- a/kernel/selinux/sepolicy.c
++++ b/kernel/selinux/sepolicy.c
+@@ -6,0 +7,2 @@
++#include "security.h"
++#include <linux/rcupdate.h>
+@@ -9,0 +12 @@
++#include <linux/spinlock.h>
+@@ -962 +965 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+-void ksu_destroy_sepolicy(struct selinux_policy *pol)
++void ksu_policy_read_lock(void)
+@@ -964 +967,48 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+-    policydb_destroy(&pol->policydb);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    read_lock(&selinux_state.ss->policy_rwlock);
++#else
++    rcu_read_lock();
++#endif
++}
++
++void ksu_policy_read_unlock(void)
++{
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    read_unlock(&selinux_state.ss->policy_rwlock);
++#else
++    rcu_read_unlock();
++#endif
++}
++
++ksu_selinux_policy *ksu_policy_current(void)
++{
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++    return selinux_state.ss;
++#else
++    return rcu_dereference(selinux_state.policy);
++#endif
++}
++
++static void ksu_fixup_serialized_policy_config(void *data, size_t len, bool android_netlink_route,
++                                                bool android_netlink_getneigh)
++{
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)
++    /* The configuration word follows the 20-byte policy header. */
++    static const size_t config_offset = 20;
++    if (len >= config_offset + sizeof(u32)) {
++        u32 *config_ptr = (u32 *)((unsigned long)data + config_offset);
++        if (android_netlink_route)
++            *config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
++        if (android_netlink_getneigh)
++            *config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
++    }
++#endif
++}
++
++void ksu_destroy_sepolicy(ksu_selinux_policy *pol)
++{
++    if (!pol)
++        return;
++    /* A successful legacy install moves policydb out of this wrapper. */
++    if (pol->policydb.len)
++        policydb_destroy(&pol->policydb);
+@@ -968 +1018 @@ void ksu_destroy_sepolicy(struct selinux_policy *pol)
+-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
++ksu_selinux_policy *ksu_dup_sepolicy(ksu_selinux_policy *old_pol)
+@@ -972 +1022 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+-    struct selinux_policy *new_pol;
++    ksu_selinux_policy *new_pol;
+@@ -997 +1046,0 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+-    // https://android.googlesource.com/kernel/common/+/35a7845718734ae638b85b420534cb859498dab6%5E%21
+@@ -999,17 +1048,2 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+-    // https://android-review.googlesource.com/c/kernel/common/+/3009995/11/security/selinux/ss/policydb.c
+-    // fixup config
+-    // 4*2+8+4
+-    static const size_t kConfigOff = 20;
+-    if (len >= kConfigOff + sizeof(u32)) {
+-        u32 *config_ptr = (u32 *)((unsigned long)data + kConfigOff);
+-        pr_info("old config: %u\n", *config_ptr);
+-        if (old_pol->policydb.android_netlink_route) {
+-            pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE\n");
+-            *config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
+-        }
+-        if (old_pol->policydb.android_netlink_getneigh) {
+-            pr_info("adding POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH\n");
+-            *config_ptr |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
+-        }
+-        pr_info("new config: %u\n", *config_ptr);
+-    }
++    ksu_fixup_serialized_policy_config(data, len, old_pol->policydb.android_netlink_route,
++                                       old_pol->policydb.android_netlink_getneigh);
+@@ -1016,0 +1051 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
++
+@@ -1046,0 +1082,114 @@ out_free_data:
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++ksu_selinux_policy *ksu_snapshot_sepolicy(void)
++{
++    struct selinux_ss *live;
++    ksu_selinux_policy *snapshot;
++    struct policy_file fp;
++    void *data;
++    size_t capacity, required, written;
++    size_t policy_len;
++    u32 type_count, latest_granting;
++    bool android_netlink_route, android_netlink_getneigh;
++    int ret;
++
++    for (;;) {
++        read_lock(&selinux_state.ss->policy_rwlock);
++        live = selinux_state.ss;
++        policy_len = live->policydb.len;
++        type_count = live->policydb.p_types.nprim;
++        latest_granting = live->latest_granting;
++        android_netlink_route = live->policydb.android_netlink_route;
++        android_netlink_getneigh = live->policydb.android_netlink_getneigh;
++        capacity = policy_len + (size_t)type_count * (sizeof(u32) + sizeof(u64));
++        read_unlock(&selinux_state.ss->policy_rwlock);
++
++        data = vmalloc(capacity);
++        if (!data)
++            return ERR_PTR(-ENOMEM);
++        snapshot = kzalloc(sizeof(*snapshot), GFP_KERNEL);
++        if (!snapshot) {
++            kvfree(data);
++            return ERR_PTR(-ENOMEM);
++        }
++
++        read_lock(&selinux_state.ss->policy_rwlock);
++        live = selinux_state.ss;
++        required = live->policydb.len +
++                   (size_t)live->policydb.p_types.nprim * (sizeof(u32) + sizeof(u64));
++        if (live->latest_granting != latest_granting || live->policydb.len != policy_len ||
++            live->policydb.p_types.nprim != type_count ||
++            live->policydb.android_netlink_route != android_netlink_route ||
++            live->policydb.android_netlink_getneigh != android_netlink_getneigh || required > capacity) {
++            read_unlock(&selinux_state.ss->policy_rwlock);
++            kfree(snapshot);
++            kvfree(data);
++            continue;
++        }
++
++        snapshot->sidtab = live->sidtab;
++        snapshot->latest_granting = live->latest_granting;
++        fp.data = data;
++        fp.len = capacity;
++        ret = policydb_write(&live->policydb, &fp);
++        written = capacity - fp.len;
++        read_unlock(&selinux_state.ss->policy_rwlock);
++
++        if (ret) {
++            pr_err("sepolicy: snapshot policydb_write: %d\n", ret);
++            kfree(snapshot);
++            kvfree(data);
++            return ERR_PTR(ret);
++        }
++
++        ksu_fixup_serialized_policy_config(data, written, android_netlink_route, android_netlink_getneigh);
++        fp.data = data;
++        fp.len = written;
++        ret = policydb_read(&snapshot->policydb, &fp);
++        if (ret) {
++            pr_err("sepolicy: snapshot policydb_read: %d\n", ret);
++            kfree(snapshot);
++            kvfree(data);
++            return ERR_PTR(ret);
++        }
++        snapshot->policydb.len = written;
++        kvfree(data);
++        return snapshot;
++    }
++}
++
++int ksu_install_sepolicy(ksu_selinux_policy *new_pol, u32 expected_latest, u32 *new_latest)
++{
++    struct policydb *old_policydb;
++    struct selinux_ss *live;
++    u32 latest;
++
++    if (!new_pol || !new_latest)
++        return -EINVAL;
++
++    /* policydb_destroy() can reschedule, so allocate before taking the rwlock. */
++    old_policydb = kmalloc(sizeof(*old_policydb), GFP_KERNEL);
++    if (!old_policydb)
++        return -ENOMEM;
++
++    write_lock_irq(&selinux_state.ss->policy_rwlock);
++    live = selinux_state.ss;
++    if (live->latest_granting != expected_latest) {
++        write_unlock_irq(&selinux_state.ss->policy_rwlock);
++        kfree(old_policydb);
++        return -EAGAIN;
++    }
++
++    memcpy(old_policydb, &live->policydb, sizeof(*old_policydb));
++    memcpy(&live->policydb, &new_pol->policydb, sizeof(live->policydb));
++    memset(&new_pol->policydb, 0, sizeof(new_pol->policydb));
++    live->latest_granting = new_pol->latest_granting;
++    latest = live->latest_granting;
++    write_unlock_irq(&selinux_state.ss->policy_rwlock);
++
++    policydb_destroy(old_policydb);
++    kfree(old_policydb);
++    *new_latest = latest;
++    return 0;
++}
++#endif
+diff --git a/kernel/selinux/sepolicy.h b/kernel/selinux/sepolicy.h
+index b9ef8ee..2232914 100644
+--- a/kernel/selinux/sepolicy.h
++++ b/kernel/selinux/sepolicy.h
+@@ -4,0 +5 @@
++#include "selinux/policy_compat.h"
+@@ -8,3 +9,9 @@
+-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol);
+-
+-void ksu_destroy_sepolicy(struct selinux_policy *orig);
++ksu_selinux_policy *ksu_dup_sepolicy(ksu_selinux_policy *old_pol);
++void ksu_destroy_sepolicy(ksu_selinux_policy *pol);
++void ksu_policy_read_lock(void);
++void ksu_policy_read_unlock(void);
++ksu_selinux_policy *ksu_policy_current(void);
++#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
++ksu_selinux_policy *ksu_snapshot_sepolicy(void);
++int ksu_install_sepolicy(ksu_selinux_policy *new_pol, u32 expected_latest, u32 *new_latest);
 +#endif
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8e..272f1d9 100644

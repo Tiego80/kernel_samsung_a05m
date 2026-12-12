@@ -92,12 +92,21 @@ if ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)' "$FINASU_KERNE
   echo "FinaSU Linux 4.19 seccomp filter-count compatibility was not applied" >&2
   exit 1
 fi
+if ! grep -Fq 'typedef struct selinux_ss ksu_selinux_policy' "$FINASU_KERNEL/include/selinux/policy_compat.h" || \
+   ! grep -Fq 'ksu_snapshot_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
+   ! grep -Fq 'ksu_install_sepolicy' "$FINASU_KERNEL/selinux/sepolicy.c" || \
+   ! grep -Fq 'ksu_policy_read_lock();' "$FINASU_KERNEL/feature/selinux_hide.c" || \
+   ! grep -Fq 'sidtab_search(sidtab, sid)' "$FINASU_KERNEL/feature/selinux_hide.c" || \
+   ! grep -Fq '#define KSU_SELINUX_STATUS_PAGE (selinux_state.ss->status_page)' "$FINASU_KERNEL/feature/selinux_hide.c"; then
+  echo "FinaSU Linux 4.19 SELinux state/sidtab compatibility was not applied" >&2
+  exit 1
+fi
 for source_file in Kconfig Kbuild extension/susfs.c preinit/preinit.c \
-    core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c \
-    include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
+    core/init.c feature/sucompat.c feature/netisolate.c feature/uts_view.c feature/selinux_hide.c \
+    include/selinux/policy_compat.h include/util.h infra/file_wrapper.c infra/seccomp_cache.c \
     infra/su_mount_ns.c manager/pkg_observer.c manager/dynamic_manager.c \
-    policy/allowlist.c policy/app_profile.c supercall/supercall.c \
-    tools/check_susfs_inline.sh; do
+    policy/allowlist.c policy/app_profile.c selinux/rules.c selinux/sepolicy.c selinux/sepolicy.h \
+    supercall/supercall.c tools/check_susfs_inline.sh; do
   if [[ ! -f "$FINASU_KERNEL/$source_file" ]]; then
     echo "Pinned FinaSU source is incomplete: kernel/$source_file" >&2
     exit 1
