@@ -312,10 +312,10 @@ index 5f6551bc..1824b31a 100644
  #include "arch.h"
  #include "klog.h" // IWYU pragma: keep
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
-index 3b22cf72..db49473c 100644
+index 3b22cf72..086bd03d 100644
 --- a/kernel/manager/pkg_observer.c
 +++ b/kernel/manager/pkg_observer.c
-@@ -8,6 +8,9 @@
+@@ -8,11 +8,20 @@
  #include <linux/rculist.h>
  #include <linux/task_work.h>
  #include <linux/version.h>
@@ -325,7 +325,18 @@ index 3b22cf72..db49473c 100644
  #include "klog.h" // IWYU pragma: keep
  #include "manager/throne_tracker.h"
  
-@@ -30,6 +33,9 @@ static void ksu_track_throne_tw_func(struct callback_head *cb)
+ #define MASK_SYSTEM (FS_CREATE | FS_MOVE | FS_EVENT_ON_CHILD)
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
++#define KSU_TASK_WORK_NOTIFY TWA_RESUME
++#else
++#define KSU_TASK_WORK_NOTIFY true
++#endif
++
+ struct watch_dir {
+     const char *path;
+     u32 mask;
+@@ -30,6 +39,9 @@ static void ksu_track_throne_tw_func(struct callback_head *cb)
      if (current->flags & PF_EXITING)
          return;
      track_throne(false);
@@ -335,7 +346,15 @@ index 3b22cf72..db49473c 100644
  }
  
  // Never scan from the fsnotify handler: fsnotify_mark_srcu and the rename's dir
-@@ -52,6 +58,9 @@ static void ksu_defer_track_throne(void)
+@@ -45,15 +57,19 @@ static void ksu_defer_track_throne(void)
+         cb = kzalloc(sizeof(*cb), GFP_KERNEL);
+         if (cb) {
+             cb->func = ksu_track_throne_tw_func;
+-            if (!task_work_add(current, cb, TWA_RESUME))
++            if (!task_work_add(current, cb, KSU_TASK_WORK_NOTIFY))
+                 return;
+             kfree(cb);
+         }
      }
      pr_warn("defer track_throne failed, run it inline\n");
      track_throne(false);
@@ -344,7 +363,43 @@ index 3b22cf72..db49473c 100644
 +#endif
  }
  
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
  static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct inode *inode, struct inode *dir,
+                                   const struct qstr *file_name, u32 cookie)
+ {
+@@ -67,6 +83,20 @@ static int ksu_handle_inode_event(struct fsnotify_mark *mark, u32 mask, struct i
+     }
+     return 0;
+ }
++#else
++static int ksu_handle_legacy_event(struct fsnotify_group *group, struct inode *inode, u32 mask,
++                                   const void *data, int data_type, const unsigned char *file_name,
++                                   u32 cookie, struct fsnotify_iter_info *iter_info)
++{
++    if (!file_name || (mask & FS_ISDIR))
++        return 0;
++    if (strlen((const char *)file_name) == 13 && !memcmp(file_name, "packages.list", 13)) {
++        pr_info("packages.list detected: %d\n", mask);
++        ksu_defer_track_throne();
++    }
++    return 0;
++}
++#endif
+ 
+ static void ksu_free_mark(struct fsnotify_mark *mark)
+ {
+@@ -74,7 +104,11 @@ static void ksu_free_mark(struct fsnotify_mark *mark)
+ }
+ 
+ static const struct fsnotify_ops ksu_ops = {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+     .handle_inode_event = ksu_handle_inode_event,
++#else
++    .handle_event = ksu_handle_legacy_event,
++#endif
+     .free_mark = ksu_free_mark,
+ };
+ 
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index e5dcc4d3..f22d8422 100644
 --- a/kernel/selinux/selinux.c

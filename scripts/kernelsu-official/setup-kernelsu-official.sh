@@ -9,7 +9,7 @@ KSU_URL="https://github.com/tiann/KernelSU.git"
 KSU_TAG="v3.3.2"
 KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
 PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
-PATCH_SHA256="aeb849798296570ccf881a48ca2a14e828d871cea0fe82c477621f6db2290b74"
+PATCH_SHA256="63e6633848d14fc15de42c03e6893cdfb0d96e1b1f2ab65170674f007e4d335f"
 
 if [[ ! -f "$PATCH" ]]; then
   echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
@@ -79,6 +79,8 @@ if ! grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$KSU_REPO/kernel/Kconfig"
    ! grep -Fq '#ifdef REMAP_FILE_DEDUP' "$KSU_REPO/kernel/infra/file_wrapper.c" || \
    ! grep -Fq '#if defined(SECCOMP_ARCH_NATIVE_NR)' "$KSU_REPO/kernel/infra/seccomp_cache.c" || \
    ! grep -Fq 'void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)' "$KSU_REPO/kernel/infra/seccomp_cache.c" || \
+   ! grep -Fq '#define KSU_TASK_WORK_NOTIFY true' "$KSU_REPO/kernel/manager/pkg_observer.c" || \
+   ! grep -Fq '.handle_event = ksu_handle_legacy_event' "$KSU_REPO/kernel/manager/pkg_observer.c" || \
    grep -Fq '#include <linux/pgtable.h>' "$KSU_REPO/kernel/feature/sucompat.c" || \
    grep -Fq '#include <uapi/linux/mount.h>' "$KSU_REPO/kernel/infra/su_mount_ns.c"; then
   echo "Pinned official KSU SUSFS compatibility integration is incomplete" >&2
