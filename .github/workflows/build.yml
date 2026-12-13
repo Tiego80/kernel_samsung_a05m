@@ -734,6 +734,11 @@ jobs:
             cat "$summary"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          diagnostic="$(cat "$summary")"
+          diagnostic="${diagnostic//'%'/'%25'}"
+          diagnostic="${diagnostic//$'\r'/'%0D'}"
+          diagnostic="${diagnostic//$'\n'/'%0A'}"
+          echo "::error title=Official KernelSU build failure::$diagnostic"
 
       - name: Package experimental Image
         shell: bash
