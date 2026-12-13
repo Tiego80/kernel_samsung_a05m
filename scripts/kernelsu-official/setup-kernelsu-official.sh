@@ -9,7 +9,7 @@ KSU_URL="https://github.com/tiann/KernelSU.git"
 KSU_TAG="v3.3.2"
 KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
 PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
-PATCH_SHA256="4bfa56661e3896a7b7b7cf1613d29077455e237d3161180947dae83f95eaa585"
+PATCH_SHA256="f98c79fb400455703097d6d31e5d67549cc7fd5bf38892c868db6f3686db3efb"
 
 if [[ ! -f "$PATCH" ]]; then
   echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
@@ -70,6 +70,7 @@ fi
 if ! grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$KSU_REPO/kernel/Kconfig" || \
    ! grep -Fq 'ksu_handle_susfs_sys_reboot' "$KSU_REPO/kernel/supercall/supercall.c" || \
    ! grep -Fq 'susfs_init();' "$KSU_REPO/kernel/core/init.c" || \
+   ! grep -Fq '#elif defined(MODULE_IMPORT_NS)' "$KSU_REPO/kernel/core/init.c" || \
    ! grep -Fq 'ksu_handle_umount(old_uid, new_uid);' "$KSU_REPO/kernel/hook/setuid_hook.c" || \
    ! grep -Fq 'is_isolated_process(new_uid)' "$KSU_REPO/kernel/hook/setuid_hook.c"; then
   echo "Pinned official KSU SUSFS compatibility integration is incomplete" >&2
