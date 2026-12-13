@@ -268,6 +268,37 @@ index 795d94da..186f6de9 100644
      p->ops.fadvise = fp->f_op->fadvise ? ksu_wrapper_fadvise : NULL;
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
+index a9d2b634..77e11cec 100644
+--- a/kernel/infra/seccomp_cache.c
++++ b/kernel/infra/seccomp_cache.c
+@@ -8,6 +8,8 @@
+ #include "klog.h" // IWYU pragma: keep
+ #include "infra/seccomp_cache.h"
+ 
++/* Linux 4.19 has no seccomp syscall-action cache to update. */
++#if defined(SECCOMP_ARCH_NATIVE_NR)
+ struct action_cache {
+     DECLARE_BITMAP(allow_native, SECCOMP_ARCH_NATIVE_NR);
+ #ifdef SECCOMP_ARCH_COMPAT
+@@ -63,3 +65,17 @@ void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
+     }
+ #endif
+ }
++
++#else
++void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr)
++{
++    (void)filter;
++    (void)nr;
++}
++
++void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr)
++{
++    (void)filter;
++    (void)nr;
++}
++#endif
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 3b22cf72..db49473c 100644
 --- a/kernel/manager/pkg_observer.c
