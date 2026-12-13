@@ -1754,6 +1754,18 @@ index 51d6fa84562133cb8ac9575967840de39d119d0b..703c92eeaa9ab23326c1af376130c1fa
          if (copied <= 0)
              return ksu_sulog_copy_empty_string(dst);
  
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index b7daf617da667d5afcf895b9c7db66a29f7dd209..b6a9e136bfa980bdffe35090747e74975c9726a0 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -8,6 +8,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/version.h>
+ #include <linux/thread_info.h>
++#include <linux/sched/task.h>
+ #include "uapi/supercall.h"
+ #include "supercall/internal.h"
+ #include "arch.h" // IWYU pragma: keep
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 6db2649565895020ac7429b004c503ff7165f146..00024ad715e0a0af7ab6cd380cd49176b5cc4338 100644
 --- a/kernel/supercall/supercall.c
