@@ -53,19 +53,17 @@ if [[ "$REMOTE_URL" != "$KSUN_REPO" ]]; then
   exit 1
 fi
 
-# Fetch the real release tag and the selected commit, then deepen only the
-# selected commit's history. Kbuild uses the commit count and nearest tag to
-# calculate the manager-visible KernelSU version; no moving branch is used.
-echo "Fetching KernelSU-Next tag $KSUN_TAG"
-git -C "$KSUN_DIR" fetch --quiet --depth=1 origin \
-  "refs/tags/$KSUN_TAG:refs/tags/$KSUN_TAG"
-echo "Fetching pinned KernelSU-Next commit $KSUN_COMMIT"
-git -C "$KSUN_DIR" fetch --quiet --depth=1 origin "$KSUN_COMMIT"
+# Fetch the pinned commit and its release tag in one operation, with depth
+# beyond the pinned history. This avoids mutating .git/shallow twice and keeps
+# Kbuild's manager-visible commit count and nearest-tag version deterministic.
+echo "Fetching KernelSU-Next $KSUN_TAG and pinned commit $KSUN_COMMIT"
+git -C "$KSUN_DIR" fetch --quiet --depth=4000 origin \
+  "refs/tags/$KSUN_TAG:refs/tags/$KSUN_TAG" "$KSUN_COMMIT"
 echo "Checking out pinned KernelSU-Next commit"
 git -C "$KSUN_DIR" checkout --quiet --force --detach "$KSUN_COMMIT"
 if [[ "$(git -C "$KSUN_DIR" rev-parse --is-shallow-repository)" == true ]]; then
-  echo 'Fetching the pinned commit history for version calculation'
-  git -C "$KSUN_DIR" fetch --quiet --unshallow origin "$KSUN_COMMIT"
+  echo "KernelSU-Next history is still shallow; refusing an incorrect manager version" >&2
+  exit 1
 fi
 if [[ "$(git -C "$KSUN_DIR" rev-parse HEAD)" != "$KSUN_COMMIT" ]]; then
   echo "Expected KernelSU-Next $KSUN_COMMIT, got $(git -C "$KSUN_DIR" rev-parse HEAD)" >&2
