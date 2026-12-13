@@ -7,7 +7,7 @@ This is an opt-in CI experiment for the A05m Linux 4.19 NON-GKI kernel. It does 
 - Official source: `tiann/KernelSU` tag `v3.3.2`, commit `fdd2012b811825045f757d6dc502707558f140f7`.
 - Official supercall UAPI: version 7.
 - In-tree integration: upstream `kernel/setup.sh`, then the repository-owned compatibility patch in `0001-susfs-v2.4.0-official-ksu.patch`.
-- Linux 4.19 adaptation: gate upstream `MODULE_IMPORT_NS`, which is absent in 4.19; preserve official umount handling for isolated/WebView cases while applying SUSFS per-process state to app/isolated UIDs.
+- Linux 4.19 adaptation: gate upstream `MODULE_IMPORT_NS`, which is absent in 4.19, and drop an unused `linux/pgtable.h` include also absent there; preserve official umount handling for isolated/WebView cases while applying SUSFS per-process state to app/isolated UIDs.
 - Build mode: built-in `CONFIG_KSU=y`. Upstream Kconfig requires `KPROBES` and `EXT4_FS`; AArch64 also selects `KRETPROBES`, which upstream's syscall-hook manager uses. The KSUN manual-hook config is not used.
 - Toolchain/build settings: Clang r383902, Arm GNU toolchain 14.2, `KCFLAGS=-w`, `LD=ld.lld`, `KALLSYMS_ALL=y`, no Polly. Existing A05m Wi-Fi/BT support is retained; the two conflicting ACCDET options are disabled as in the production build.
 - SUSFS: reuses the host tree's built-in SUSFS v2.4.0 implementation. A separately gated Linux 4.19 reboot-syscall bridge carries the legacy SUSFS commands; it is not the official KernelSU v7 ioctl UAPI.
