@@ -467,6 +467,26 @@ index 5f6551bc1a6935e164aa71530e8a165285594845..1824b31ab7c0fdf385daf9f7f83797f5
  
  #include "arch.h"
  #include "klog.h" // IWYU pragma: keep
+diff --git a/kernel/infra/task_work_compat.h b/kernel/infra/task_work_compat.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5b05c01f00f0017adadde0a45012a18f1959cdf
+--- /dev/null
++++ b/kernel/infra/task_work_compat.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __KSU_TASK_WORK_COMPAT_H
++#define __KSU_TASK_WORK_COMPAT_H
++
++#include <linux/task_work.h>
++#include <linux/version.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
++#define KSU_TASK_WORK_NOTIFY TWA_RESUME
++#else
++#define KSU_TASK_WORK_NOTIFY true
++#endif
++
++#endif /* __KSU_TASK_WORK_COMPAT_H */
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 3b22cf72720585a69c10b9f788dc6628e520ba3d..0e80bbb38ccd3d2f6f60ee939e1074a0f873b4f0 100644
 --- a/kernel/manager/pkg_observer.c

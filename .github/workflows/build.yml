@@ -517,10 +517,10 @@ jobs:
               echo '## Official KernelSU integration failure'
               echo
               echo '```text'
-              tail -n 160 "$setup_log"
+              tr '\r' '\n' < "$setup_log" | tail -n 160
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
-            diagnostic="$(tail -n 100 "$setup_log")"
+            diagnostic="$(tr '\r' '\n' < "$setup_log" | tail -n 100)"
             diagnostic="${diagnostic//'%'/'%25'}"
             diagnostic="${diagnostic//$'\r'/'%0D'}"
             diagnostic="${diagnostic//$'\n'/'%0A'}"
