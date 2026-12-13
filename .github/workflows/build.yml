@@ -585,6 +585,7 @@ jobs:
           test "$(git -C KernelSU rev-parse --is-shallow-repository)" = false
           grep -Fq 'KERNEL_SU_UAPI_VERSION = 7' KernelSU/kernel/include/uapi/supercall.h
           grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' KernelSU/kernel/Kconfig
+          grep -Fq 'config KSU_SELINUX_419_POLICY_LOCK' KernelSU/kernel/Kconfig
           grep -Fq 'ksu_handle_susfs_sys_reboot' KernelSU/kernel/supercall/supercall.c
           git -C KernelSU diff --check
 
@@ -593,6 +594,7 @@ jobs:
           ./scripts/config --file out/.config \
             --enable MODULES \
             --enable KSU \
+            --enable KSU_SELINUX_419_POLICY_LOCK \
             --enable KPROBES \
             --enable KSU_SUSFS \
             --enable KSU_SUSFS_LEGACY_REBOOT_COMPAT \
@@ -629,6 +631,8 @@ jobs:
           }
           require_config 'CONFIG_MODULES=y'
           require_config 'CONFIG_KSU=y'
+          require_config 'CONFIG_KSU_SELINUX_419_POLICY_LOCK=y'
+          require_config 'CONFIG_SECURITY_SELINUX=y'
           require_config 'CONFIG_KPROBES=y'
           require_config 'CONFIG_KRETPROBES=y'
           require_config 'CONFIG_KSU_SUSFS=y'
@@ -669,7 +673,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES is not set|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KALLSYMS_ALL=|CONFIG_HAVE_SYSCALL_TRACEPOINTS=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_MTK_COMBO_(BT|WIFI|CHIP_CONSYS_6768)=|CONFIG_WLAN=)' out/.config \
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_SELINUX_419_POLICY_LOCK=|CONFIG_SECURITY_SELINUX=|CONFIG_KPROBES=|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES is not set|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KALLSYMS_ALL=|CONFIG_HAVE_SYSCALL_TRACEPOINTS=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_MTK_COMBO_(BT|WIFI|CHIP_CONSYS_6768)=|CONFIG_WLAN=)' out/.config \
             | tee out/effective-config-snippet.txt
 
           echo '=== Build Image ==='

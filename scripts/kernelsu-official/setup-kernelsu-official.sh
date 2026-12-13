@@ -9,7 +9,7 @@ KSU_URL="https://github.com/tiann/KernelSU.git"
 KSU_TAG="v3.3.2"
 KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
 PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
-PATCH_SHA256="6c5c8e797a51a98323b41bf1f1c925aabc7779b50e0ccc014bd4f70e3dce45a6"
+PATCH_SHA256="846898109ece1a1a9f6598fa697ef9d4d4bc79375f450dbee5c9cb128cb25426"
 
 if [[ ! -f "$PATCH" ]]; then
   echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
@@ -91,6 +91,27 @@ if ! grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$KSU_REPO/kernel/Kconfig"
   echo "Pinned official KSU SUSFS compatibility integration is incomplete" >&2
   exit 1
 fi
+if ! grep -Fq 'config KSU_SELINUX_419_POLICY_LOCK' "$KSU_REPO/kernel/Kconfig" || \
+   ! grep -Fq 'ksu_dup_live_sepolicy' "$KSU_REPO/kernel/selinux/sepolicy.c" || \
+   ! grep -Fq 'policydb_write(db, &fp)' "$KSU_REPO/kernel/selinux/sepolicy.c" || \
+   ! grep -Fq 'ss->policy_rwlock' "$KSU_REPO/kernel/selinux/sepolicy.c" || \
+   ! grep -Fq 'ksu_refresh_sepolicy_len' "$KSU_REPO/kernel/selinux/rules.c" || \
+   ! grep -Fq 'ksu_policydb_update_is_supported' "$KSU_REPO/kernel/selinux/rules.c" || \
+   ! grep -Fq 'write_lock_irq(&ss->policy_rwlock)' "$KSU_REPO/kernel/selinux/rules.c" || \
+   ! grep -Fq 'security_policy_update_lock()' "$KSU_REPO/kernel/selinux/rules.c" || \
+   ! grep -Fq 'ksu_snapshot_live_policy_locked' "$KSU_REPO/kernel/feature/selinux_hide.c" || \
+   ! grep -Fq 'read_lock(&live_ss->policy_rwlock)' "$KSU_REPO/kernel/feature/selinux_hide.c" || \
+   ! grep -Fq 'read_unlock(&live_ss->policy_rwlock)' "$KSU_REPO/kernel/feature/selinux_hide.c"; then
+  echo "Linux 4.19 SELinux in-place policy compatibility port is incomplete" >&2
+  exit 1
+fi
+if ! grep -Fq 'CONFIG_KSU_SELINUX_419_POLICY_LOCK' "$TARGET_ROOT/security/selinux/include/security.h" || \
+   ! grep -Fq 'selinux_policy_update_mutex' "$TARGET_ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'security_policy_update_lock();' "$TARGET_ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'security_policy_update_unlock();' "$TARGET_ROOT/security/selinux/ss/services.c"; then
+  echo "Linux 4.19 SELinux policy-update synchronization bridge is incomplete" >&2
+  exit 1
+fi
 if ! grep -Fq 'ksu_handle_susfs_sys_reboot' "$TARGET_ROOT/kernel/reboot.c" || \
    ! grep -Fq 'CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$TARGET_ROOT/kernel/reboot.c"; then
   echo "Linux 4.19 reboot syscall does not call the gated SUSFS compatibility bridge" >&2
@@ -105,4 +126,5 @@ printf 'Official KernelSU tag: %s (%s)\n' "$KSU_TAG" "$KSU_COMMIT"
 printf 'Official KernelSU UAPI: v7\n'
 printf 'Official KernelSU compatibility patch SHA-256: %s\n' "$(sha256sum "$PATCH" | awk '{print $1}')"
 printf 'Integration: upstream kernel/setup.sh; built-in CONFIG_KSU=y; Kprobes backend\n'
+printf 'SELinux: Linux 4.19 in-place policydb port with shared policy update locking\n'
 printf 'SUSFS: v2.4.0 core with local legacy reboot-supercall compatibility bridge\n'
