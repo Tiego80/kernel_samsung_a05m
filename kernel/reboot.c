@@ -314,6 +314,10 @@ DEFINE_MUTEX(system_transition_mutex);
 extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
 				 void __user **arg);
 #endif
+#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT)
+extern int ksu_handle_susfs_sys_reboot(int magic1, int magic2, unsigned int cmd,
+				       void __user **arg);
+#endif
 
 SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 		void __user *, arg)
@@ -325,6 +329,9 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 	pid_ns = task_active_pid_ns(current);
 #if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)
 	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+#endif
+#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT)
+	ksu_handle_susfs_sys_reboot(magic1, magic2, cmd, &arg);
 #endif
 
 	/* We only trust the superuser with rebooting the system. */

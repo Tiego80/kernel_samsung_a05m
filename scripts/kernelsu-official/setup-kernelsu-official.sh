@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TARGET_ROOT="${KSU_KERNEL_ROOT:-$ROOT}"
+KSU_REPO="$TARGET_ROOT/KernelSU"
+DRIVER_DIR="$TARGET_ROOT/drivers"
+KSU_URL="https://github.com/tiann/KernelSU.git"
+KSU_TAG="v3.3.2"
+KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
+PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
+PATCH_SHA256="4bfa56661e3896a7b7b7cf1613d29077455e237d3161180947dae83f95eaa585"
+
+if [[ ! -f "$PATCH" ]]; then
+  echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
+  exit 1
+fi
+if [[ "$(sha256sum "$PATCH" | awk '{print $1}')" != "$PATCH_SHA256" ]]; then
+  echo "Official KernelSU integration patch checksum mismatch" >&2
+  exit 1
+fi
+
+if [[ -e "$KSU_REPO" && ! -d "$KSU_REPO/.git" ]]; then
+  echo "Refusing to use non-Git KernelSU path: $KSU_REPO" >&2
+  exit 1
+fi
+if [[ ! -d "$KSU_REPO/.git" && ! -f "$KSU_REPO/.git" ]]; then
+  if [[ -n "$(find "$KSU_REPO" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null || true)" ]]; then
+    echo "Refusing to clone KernelSU into a non-empty directory: $KSU_REPO" >&2
+    exit 1
+  fi
+  echo "Cloning official KernelSU from $KSU_URL"
+  git clone --filter=blob:none "$KSU_URL" "$KSU_REPO"
+fi
+
+REMOTE_URL="$(git -C "$KSU_REPO" remote get-url origin 2>/dev/null || true)"
+if [[ "$REMOTE_URL" != "$KSU_URL" ]]; then
+  echo "Expected official KernelSU origin $KSU_URL, got ${REMOTE_URL:-<none>}" >&2
+  exit 1
+fi
+if [[ "$(git -C "$KSU_REPO" rev-parse --is-shallow-repository)" == true ]]; then
+  echo "Official KernelSU history is shallow; version code must be deterministic" >&2
+  exit 1
+fi
+
+# Use the upstream integration script, but pin and verify its result below.
+echo "Running official KernelSU integration for $KSU_TAG"
+(cd "$TARGET_ROOT" && bash "$KSU_REPO/kernel/setup.sh" "$KSU_TAG")
+if [[ "$(git -C "$KSU_REPO" rev-parse HEAD)" != "$KSU_COMMIT" ]]; then
+  echo "Expected KernelSU $KSU_TAG at $KSU_COMMIT, got $(git -C "$KSU_REPO" rev-parse HEAD)" >&2
+  exit 1
+fi
+
+# The official script may leave a clean detached tag. Reset only this generated
+# upstream checkout, never the kernel repository, then apply our reviewed port.
+git -C "$KSU_REPO" reset --quiet --hard "$KSU_COMMIT"
+git -C "$KSU_REPO" apply --check "$PATCH"
+git -C "$KSU_REPO" apply "$PATCH"
+git -C "$KSU_REPO" diff --check
+
+if [[ ! -L "$DRIVER_DIR/kernelsu" || "$(realpath "$DRIVER_DIR/kernelsu")" != "$KSU_REPO/kernel" ]]; then
+  echo "Official KernelSU driver symlink was not created at $DRIVER_DIR/kernelsu" >&2
+  exit 1
+fi
+if ! grep -Fq 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig" || \
+   ! grep -Eq 'obj-\$\(CONFIG_KSU\)[[:space:]]*\+= kernelsu/' "$DRIVER_DIR/Makefile"; then
+  echo "Official KernelSU in-tree Kconfig/Kbuild entries are missing" >&2
+  exit 1
+fi
+if ! grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$KSU_REPO/kernel/Kconfig" || \
+   ! grep -Fq 'ksu_handle_susfs_sys_reboot' "$KSU_REPO/kernel/supercall/supercall.c" || \
+   ! grep -Fq 'susfs_init();' "$KSU_REPO/kernel/core/init.c" || \
+   ! grep -Fq 'ksu_handle_umount(old_uid, new_uid);' "$KSU_REPO/kernel/hook/setuid_hook.c" || \
+   ! grep -Fq 'is_isolated_process(new_uid)' "$KSU_REPO/kernel/hook/setuid_hook.c"; then
+  echo "Pinned official KSU SUSFS compatibility integration is incomplete" >&2
+  exit 1
+fi
+if ! grep -Fq 'ksu_handle_susfs_sys_reboot' "$TARGET_ROOT/kernel/reboot.c" || \
+   ! grep -Fq 'CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$TARGET_ROOT/kernel/reboot.c"; then
+  echo "Linux 4.19 reboot syscall does not call the gated SUSFS compatibility bridge" >&2
+  exit 1
+fi
+if ! grep -Fq 'KERNEL_SU_UAPI_VERSION = 7' "$KSU_REPO/kernel/include/uapi/supercall.h"; then
+  echo "Unexpected official KernelSU UAPI version" >&2
+  exit 1
+fi
+
+printf 'Official KernelSU tag: %s (%s)\n' "$KSU_TAG" "$KSU_COMMIT"
+printf 'Official KernelSU UAPI: v7\n'
+printf 'Official KernelSU compatibility patch SHA-256: %s\n' "$(sha256sum "$PATCH" | awk '{print $1}')"
+printf 'Integration: upstream kernel/setup.sh; built-in CONFIG_KSU=y; Kprobes backend\n'
+printf 'SUSFS: v2.4.0 core with local legacy reboot-supercall compatibility bridge\n'

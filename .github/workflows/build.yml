@@ -1,13 +1,20 @@
-name: Build Samsung Galaxy A05m Kernel (KSUN + SUSFS)
+name: Build Samsung Galaxy A05m Kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      official_experiment:
+        description: Build experimental official KernelSU v3.3.2 + SUSFS v2.4.0 instead of the production KSUN image
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.official_experiment }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -419,6 +426,369 @@ jobs:
             out/vmlinux.undefined
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
             ${{ runner.temp }}/ksun-setup.log
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+  build_official:
+    if: ${{ inputs.official_experiment }}
+    name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Cache pinned toolchains
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kernel-toolchains
+          key: ${{ runner.os }}-a05m-clang-r383902-gcc-14.2-v1
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex gcc g++ git make perl python3 zip unzip xz-utils \
+            libelf-dev libssl-dev libncurses-dev device-tree-compiler libfdt-dev rsync
+
+      - name: Download pinned toolchains
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TOOLCHAIN_ROOT="$RUNNER_TEMP/kernel-toolchains"
+          echo "TOOLCHAIN_ROOT=$TOOLCHAIN_ROOT" >> "$GITHUB_ENV"
+          CLANG_ROOT="$TOOLCHAIN_ROOT/clang"
+          GCC_ROOT="$TOOLCHAIN_ROOT/gcc"
+          mkdir -p "$CLANG_ROOT" "$GCC_ROOT"
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/clang-r383902.tar.gz' \
+              -o "$TOOLCHAIN_ROOT/clang-r383902.tar.gz"
+            tar -xzf "$TOOLCHAIN_ROOT/clang-r383902.tar.gz" -C "$CLANG_ROOT"
+          fi
+
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz' \
+              -o "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz"
+            tar -xf "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz" -C "$GCC_ROOT"
+          fi
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" || -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            echo 'Pinned Clang/GCC executables were not found after extraction.' >&2
+            exit 1
+          fi
+          CLANG_BIN="$(dirname "$clang_path")"
+          GCC_BIN="$(dirname "$gcc_path")"
+          test -x "$CLANG_BIN/ld.lld"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-as"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-elfedit"
+          "$CLANG_BIN/clang" --version | tee "$TOOLCHAIN_ROOT/clang-version.txt"
+          "$CLANG_BIN/ld.lld" --version
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+          if ! "$CLANG_BIN/clang" --version | head -n 1 | grep -Eqi '11\.0\.1|r383902'; then
+            echo 'Expected the pinned Android clang r383902 / clang 11.0.1 toolchain.' >&2
+            exit 1
+          fi
+          {
+            echo "CLANG_BIN=$CLANG_BIN"
+            echo "GCC_BIN=$GCC_BIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Integrate official KernelSU v3.3.2 and SUSFS v2.4.0
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export KSU_KERNEL_ROOT="$GITHUB_WORKSPACE"
+          setup_log="$RUNNER_TEMP/ksu-official-setup.log"
+          set +e
+          bash scripts/kernelsu-official/setup-kernelsu-official.sh 2>&1 | tee "$setup_log"
+          setup_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$setup_status" -ne 0 ]]; then
+            {
+              echo '## Official KernelSU integration failure'
+              echo
+              echo '```text'
+              tail -n 160 "$setup_log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            diagnostic="$(tail -n 100 "$setup_log")"
+            diagnostic="${diagnostic//'%'/'%25'}"
+            diagnostic="${diagnostic//$'\r'/'%0D'}"
+            diagnostic="${diagnostic//$'\n'/'%0A'}"
+            echo "::error title=Official KernelSU setup details::$diagnostic"
+            exit "$setup_status"
+          fi
+          echo "KSU_OFFICIAL_COMMIT=$(git -C KernelSU rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "KSU_OFFICIAL_TAG=v3.3.2" >> "$GITHUB_ENV"
+
+      - name: Configure and build experimental Image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p out
+          : > out/configure.log
+
+          report_command_failure() {
+            local status="$1"
+            local line="$2"
+            local command="$3"
+            local pipeline_statuses="$4"
+            trap - ERR
+            {
+              printf 'Command failed at line %s (exit %s; pipeline statuses: %s): %s\n' \
+                "$line" "$status" "$pipeline_statuses" "$command"
+              if [[ -s out/build.log ]]; then
+                echo '=== Build errors and failures ==='
+                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 60 || true
+                echo '=== Build log tail ==='
+                tail -n 40 out/build.log
+              elif [[ -s out/configure.log ]]; then
+                echo '=== Configure errors and failures ==='
+                grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 60 || true
+                echo '=== Configure log tail ==='
+                tail -n 50 out/configure.log
+              fi
+            } > out/failure-summary.txt
+            cat out/failure-summary.txt >&2
+            exit "$status"
+          }
+          trap 'report_command_failure "$?" "$LINENO" "$BASH_COMMAND" "${PIPESTATUS[*]}"' ERR
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KCFLAGS=-w
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
+          export CC="$CLANG_BIN/clang"
+          export LD="$CLANG_BIN/ld.lld"
+          export AR="$CLANG_BIN/llvm-ar"
+          export NM="$CLANG_BIN/llvm-nm"
+          export OBJCOPY="$CLANG_BIN/llvm-objcopy"
+          export OBJDUMP="$CLANG_BIN/llvm-objdump"
+          export STRIP="$CLANG_BIN/llvm-strip"
+          export READELF="$CLANG_BIN/llvm-readelf"
+          export PATH="$CLANG_BIN:$GCC_BIN:$PATH"
+
+          echo '=== Pinned source ==='
+          test "$(git -C KernelSU rev-parse HEAD)" = 'fdd2012b811825045f757d6dc502707558f140f7'
+          test "$(git -C KernelSU describe --tags --abbrev=0)" = 'v3.3.2'
+          test "$(git -C KernelSU rev-parse --is-shallow-repository)" = false
+          grep -Fq 'KERNEL_SU_UAPI_VERSION = 7' KernelSU/kernel/include/uapi/supercall.h
+          grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' KernelSU/kernel/Kconfig
+          grep -Fq 'ksu_handle_susfs_sys_reboot' KernelSU/kernel/supercall/supercall.c
+          git -C KernelSU diff --check
+
+          echo '=== A05m defconfig plus experimental hooks ==='
+          make O=out rsuntk-a05m_defconfig 2>&1 | tee -a out/configure.log
+          ./scripts/config --file out/.config \
+            --enable MODULES \
+            --enable KSU \
+            --enable KPROBES \
+            --enable KSU_SUSFS \
+            --enable KSU_SUSFS_LEGACY_REBOOT_COMPAT \
+            --enable KSU_SUSFS_SUS_PATH \
+            --enable KSU_SUSFS_SUS_MOUNT \
+            --enable KSU_SUSFS_SUS_KSTAT \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --enable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_AVC_LOG_SPOOFING \
+            --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_SUS_MAP \
+            --enable KSU_SUSFS_PRIORITY_UID_FILTER \
+            --enable EXT4_FS \
+            --enable THREAD_INFO_IN_TASK \
+            --enable KALLSYMS \
+            --enable KALLSYMS_ALL \
+            --enable DEBUG_KERNEL \
+            --disable LLVM_POLLY \
+            --disable SND_SOC_MT6357_ACCDET \
+            --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a out/configure.log
+          make O=out olddefconfig 2>&1 | tee -a out/configure.log
+
+          fail_build() {
+            local message="$1"
+            printf '%s\n' "$message" | tee out/failure-summary.txt >&2
+            exit 1
+          }
+          require_config() {
+            if ! grep -qx -- "$1" out/.config; then
+              fail_build "Required config missing: $1"
+            fi
+          }
+          require_config 'CONFIG_MODULES=y'
+          require_config 'CONFIG_KSU=y'
+          require_config 'CONFIG_KPROBES=y'
+          require_config 'CONFIG_KRETPROBES=y'
+          require_config 'CONFIG_KSU_SUSFS=y'
+          require_config 'CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_KSTAT=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y'
+          require_config 'CONFIG_KSU_SUSFS_ENABLE_LOG=y'
+          require_config 'CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y'
+          require_config 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
+          require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MAP=y'
+          require_config 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y'
+          require_config 'CONFIG_DEBUG_KERNEL=y'
+          require_config 'CONFIG_KALLSYMS=y'
+          require_config 'CONFIG_KALLSYMS_ALL=y'
+          require_config 'CONFIG_EXT4_FS=y'
+          require_config 'CONFIG_THREAD_INFO_IN_TASK=y'
+          require_config '# CONFIG_LLVM_POLLY is not set'
+          require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
+          require_config '# CONFIG_SND_SOC_MT6359_ACCDET is not set'
+          require_config 'CONFIG_MTK_COMBO_BT=y'
+          require_config 'CONFIG_MTK_COMBO_WIFI=y'
+          require_config 'CONFIG_MTK_COMBO=y'
+          require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
+          require_config 'CONFIG_WLAN=y'
+          require_config 'CONFIG_HAVE_SYSCALL_TRACEPOINTS=y'
+          if grep -Eq '^CONFIG_KSU_MANUAL_HOOK=y$|^CONFIG_KSU_KPROBES_HOOK=y$|^CONFIG_KSU_SYSCALL_TABLE_HOOK=y$' out/.config; then
+            fail_build 'Official KernelSU must use its native syscall/Kprobes backend, not the KSUN manual-hook config.'
+          fi
+
+          echo '=== Target UAPI headers for official KSU preinit runner ==='
+          make O=out headers_install INSTALL_HDR_PATH="$PWD/out/usr" 2>&1 | tee -a out/configure.log
+          if [[ ! -s out/usr/include/linux/unistd.h ]]; then
+            fail_build 'Target UAPI headers were not installed at out/usr/include/linux/unistd.h.'
+          fi
+
+          echo '=== Effective configuration ==='
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES is not set|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KALLSYMS_ALL=|CONFIG_HAVE_SYSCALL_TRACEPOINTS=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_MTK_COMBO_(BT|WIFI|CHIP_CONSYS_6768)=|CONFIG_WLAN=)' out/.config \
+            | tee out/effective-config-snippet.txt
+
+          echo '=== Build Image ==='
+          make O=out -j"$(nproc)" \
+            KSU_EXPECTED_SIZE=0x033b \
+            KSU_EXPECTED_HASH=c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6 \
+            Image 2>&1 | tee out/build.log
+
+          test -s out/arch/arm64/boot/Image || fail_build 'Official KernelSU Image is missing or empty.'
+          test -s out/vmlinux || fail_build 'Official KernelSU vmlinux is missing or empty.'
+          "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
+          required_symbols=(
+            kernelsu_init
+            ksu_syscall_hook_manager_init
+            ksu_supercalls_init
+            ksu_handle_setresuid
+            ksu_handle_susfs_sys_reboot
+            susfs_init
+            susfs_get_enabled_features
+            susfs_enable_log
+            susfs_set_avc_log_spoofing
+            susfs_avc_log_spoof_hit
+            susfs_is_priority_uid_filtered
+            susfs_parse_priority_app_strings
+            susfs_get_non_sus_mnt_id_from_mnt
+          )
+          for symbol in "${required_symbols[@]}"; do
+            if ! grep -Eq "[[:space:]]${symbol}$" out/vmlinux.symbols; then
+              fail_build "Expected linked official KernelSU/SUSFS symbol missing from vmlinux: $symbol"
+            fi
+          done
+          "$CLANG_BIN/llvm-nm" --undefined-only out/vmlinux > out/vmlinux.undefined
+          if grep -E '[[:space:]](ksu_|susfs_)' out/vmlinux.undefined; then
+            fail_build 'Unresolved KernelSU/SUSFS symbol remains in final vmlinux.'
+          fi
+
+      - name: Report experimental build failure details
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          summary="$RUNNER_TEMP/official-ksu-build-failure-summary.txt"
+          mkdir -p out
+          if [[ -s out/failure-summary.txt ]]; then
+            cp out/failure-summary.txt "$summary"
+          elif [[ -s "$RUNNER_TEMP/ksu-official-setup.log" ]]; then
+            { echo 'Official KernelSU setup log:'; tail -n 160 "$RUNNER_TEMP/ksu-official-setup.log"; } > "$summary"
+          elif [[ -s out/build.log ]]; then
+            grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 60 > "$summary"
+            if [[ ! -s "$summary" ]]; then tail -n 160 out/build.log > "$summary"; fi
+          elif [[ -s out/configure.log ]]; then
+            grep -nE 'error:|fatal error:|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 60 > "$summary"
+            if [[ ! -s "$summary" ]]; then tail -n 160 out/configure.log > "$summary"; fi
+          else
+            echo 'The configure/build step failed before logs were initialized.' > "$summary"
+          fi
+          cp "$summary" out/failure-summary.txt
+          {
+            echo '## Official KernelSU experimental build failure'
+            echo
+            echo '```text'
+            cat "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package experimental Image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p artifacts
+          cp -v out/arch/arm64/boot/Image artifacts/Image
+          cp -v out/effective-config-snippet.txt artifacts/effective-config.txt
+          {
+            echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
+            echo 'Kernel: Linux 4.19.325 NON-GKI'
+            echo 'Defconfig: rsuntk-a05m_defconfig plus official-KSU experimental overrides'
+            echo 'Status: Experimental CI build only; NOT boot-validated on the A05m'
+            echo 'KernelSU: official tiann/KernelSU v3.3.2 tag, commit fdd2012b811825045f757d6dc502707558f140f7'
+            echo 'KernelSU UAPI: v7; official manager candidate KernelSU_v3.3.2_32767-release.apk'
+            echo 'Hooks: built-in CONFIG_KSU=y; CONFIG_KPROBES=y required by official Kconfig; arm64 selects CONFIG_KRETPROBES=y, used by the upstream syscall-hook manager; KSUN manual-hook config not enabled'
+            echo 'SUSFS: built-in v2.4.0 NON-GKI core; KSU legacy reboot-supercall compatibility bridge; logging starts runtime-off; AVC spoofing is config-gated/runtime-off; hidden module names and mount-prefix lists remain unsupported; Studio and SELinux audit behavior require device verification'
+            echo 'Manager signer: official v3.3.2 Kbuild defaults size 0x033b and SHA-256 c371061b19d8c7d7d6133c6a9bafe198fa944e50c1b31c9d8daa8d7f1fc2d2d6; APK signer not independently verified in this build'
+            echo 'Production recommendation remains KSUN v3.4.0-legacy + SUSFS v2.4.0 until official image boot and manager Working state are confirmed'
+            echo "Kernel source revision: $(git rev-parse HEAD)"
+            echo "Official KernelSU source revision: $(git -C KernelSU rev-parse HEAD)"
+            echo "Official KernelSU git commit count: $(git -C KernelSU rev-list --count HEAD)"
+            echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
+            echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
+            sha256sum artifacts/Image
+          } > artifacts/build-info.txt
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksu-official-susfs-v2.4.0-exp.zip Image build-info.txt effective-config.txt)
+          ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
+
+      - name: Upload experimental kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-linux-4.19-ksu-official-susfs-v2.4.0-exp
+          path: |
+            out/arch/arm64/boot/Image
+            artifacts/kernel-samsung-a05m-ksu-official-susfs-v2.4.0-exp.zip
+            artifacts/build-info.txt
+            artifacts/effective-config.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload official KSU experiment failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-ksu-official-v3.3.2-build-failure-diagnostics
+          path: |
+            out/.config
+            out/configure.log
+            out/build.log
+            out/failure-summary.txt
+            out/vmlinux.symbols
+            out/vmlinux.undefined
+            ${{ runner.temp }}/kernel-toolchains/clang-version.txt
+            ${{ runner.temp }}/ksu-official-setup.log
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14

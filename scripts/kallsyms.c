@@ -721,6 +721,34 @@ static int symbol_valid(struct sym_entry *s)
 		NULL
 	};
 
+	/* Official KernelSU v3.3.x adds symbols beyond the older KSUN names
+	 * above. Match namespaced families so new upstream additions are hidden
+	 * without continually maintaining an exact-name inventory.
+	 */
+	static const char * const ksu_susfs_symbol_prefixes[] = {
+		"__initcall__kmod_kernelsu",
+		"__kcfi_typeid_ksu",
+		"__kcfi_typeid_is_ksu_",
+		"__ksu_",
+		"ksu_",
+		"susfs_",
+		"ksud",
+		"is_ksu_",
+		"is_manager_",
+		"escape_to_",
+		"setup_selinux",
+		"track_throne",
+		"on_post_fs_data",
+		"try_umount",
+		"kernelsu",
+		"apply_kernelsu",
+		"handle_sepolicy",
+		"getenforce",
+		"setenforce",
+		"is_zygote",
+		NULL
+	};
+
 	/* Symbols which vary between passes.  Passes 1 and 2 must have
 	 * identical symbol lists.  The kallsyms_* symbols below are only added
 	 * after pass 1, they would be included in pass 2 when --all-symbols is
@@ -781,6 +809,10 @@ static int symbol_valid(struct sym_entry *s)
 
 		for (p = ksu_susfs_prefixes; *p; p++)
 			if (!strcmp(sym_name, *p))
+				return 0;
+
+		for (p = ksu_susfs_symbol_prefixes; *p; p++)
+			if (!strncmp(sym_name, *p, strlen(*p)))
 				return 0;
 	}
 
