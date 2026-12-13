@@ -9,7 +9,7 @@ KSU_URL="https://github.com/tiann/KernelSU.git"
 KSU_TAG="v3.3.2"
 KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
 PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
-PATCH_SHA256="a5eb47034ee3842411e2e3b72af17e744faee10f9e766dcb8653e754e471ed46"
+PATCH_SHA256="3fde140b369fc6c05887a0c45c54ba44ee351c2fa077df5ecac51019a20b8136"
 
 if [[ ! -f "$PATCH" ]]; then
   echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
