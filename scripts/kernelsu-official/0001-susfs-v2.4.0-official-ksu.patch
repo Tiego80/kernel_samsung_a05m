@@ -299,6 +299,18 @@ index a9d2b634..77e11cec 100644
 +    (void)nr;
 +}
 +#endif
+diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
+index 5f6551bc..1824b31a 100644
+--- a/kernel/infra/su_mount_ns.c
++++ b/kernel/infra/su_mount_ns.c
+@@ -13,7 +13,6 @@
+ #include <linux/syscalls.h>
+ #include <linux/task_work.h>
+ #include <linux/version.h>
+-#include <uapi/linux/mount.h>
+ 
+ #include "arch.h"
+ #include "klog.h" // IWYU pragma: keep
 diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
 index 3b22cf72..db49473c 100644
 --- a/kernel/manager/pkg_observer.c
