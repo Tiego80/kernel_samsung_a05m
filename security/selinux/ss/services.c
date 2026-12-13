@@ -45,11 +45,14 @@
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
 #include <linux/errno.h>
+#include <linux/export.h>
 #include <linux/in.h>
 #include <linux/sched.h>
+#include <linux/cred.h>
 #include <linux/audit.h>
 #include <linux/mutex.h>
 #include <linux/selinux.h>
+#include <linux/ksu_selinux_hide.h>
 #include <linux/flex_array.h>
 #include <linux/vmalloc.h>
 #include <net/netlabel.h>
@@ -1609,7 +1612,7 @@ int security_compute_av_user_with_policydb(struct policydb *policydb,
 static int security_context_to_sid_core(struct selinux_state *state,
 					const char *scontext, u32 scontext_len,
 					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-					int force)
+					int force, bool ksu_internal)
 {
 	struct policydb *policydb;
 	struct sidtab *sidtab;
@@ -1638,6 +1641,32 @@ static int security_context_to_sid_core(struct selinux_state *state,
 		*sid = SECINITSID_KERNEL;
 		goto out;
 	}
+
+#ifdef CONFIG_KSU
+	/*
+	 * KernelSU adds ksu/ksu_file to the live policy so it can label its
+	 * real credentials. Reject only hidden labels in app-originated SID
+	 * imports; root/current-KSU and explicit KernelSU setup callers retain
+	 * the live conversion needed to label genuine KSU credentials.
+	 */
+	if (state == &selinux_state && !ksu_internal) {
+		rc = ksu_selinux_hide_reject_hidden_context(scontext2);
+		if (rc && rc != -EAGAIN) {
+			if (rc == -EINVAL)
+				pr_info_ratelimited("selinux_hide: blocked hidden "
+						    "context-to-SID uid=%u sid=%u "
+						    "comm=%s pid=%d\n",
+						    current_uid().val, current_sid(),
+						    current->comm,
+						    task_pid_nr(current));
+			goto out;
+		}
+		rc = 0;
+	}
+#else
+	(void)ksu_internal;
+#endif
+
 	*sid = SECSID_NULL;
 
 	if (force) {
@@ -1668,6 +1697,23 @@ out:
 	return rc;
 }
 
+/*
+ * KernelSU credential setup and SID caches need the genuine active-policy
+ * conversion even when the caller still has app credentials.  Keep this
+ * explicit trusted entry point separate from user-facing secctx imports.
+ */
+int ksu_selinux_hide_trusted_context_to_secid(const char *scontext,
+					      u32 scontext_len, u32 *sid)
+{
+	if (!scontext || !sid)
+		return -EINVAL;
+
+	return security_context_to_sid_core(&selinux_state, scontext,
+					    scontext_len, sid, SECSID_NULL,
+					    GFP_KERNEL, 0, true);
+}
+EXPORT_SYMBOL_GPL(ksu_selinux_hide_trusted_context_to_secid);
+
 /**
  * security_context_to_sid - Obtain a SID for a given security context.
  * @scontext: security context
@@ -1685,7 +1731,7 @@ int security_context_to_sid(struct selinux_state *state,
 			    gfp_t gfp)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, SECSID_NULL, gfp, 0);
+					    sid, SECSID_NULL, gfp, 0, false);
 }
 
 int security_context_str_to_sid(struct selinux_state *state,
@@ -1718,7 +1764,7 @@ int security_context_to_sid_default(struct selinux_state *state,
 				    u32 *sid, u32 def_sid, gfp_t gfp_flags)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, def_sid, gfp_flags, 1);
+					    sid, def_sid, gfp_flags, 1, false);
 }
 
 int security_context_to_sid_force(struct selinux_state *state,
@@ -1726,7 +1772,7 @@ int security_context_to_sid_force(struct selinux_state *state,
 				  u32 *sid)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, SECSID_NULL, GFP_KERNEL, 1);
+					    sid, SECSID_NULL, GFP_KERNEL, 1, false);
 }
 
 static int compute_sid_handle_invalid_context(

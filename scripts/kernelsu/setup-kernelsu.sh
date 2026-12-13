@@ -23,7 +23,7 @@ if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
       98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
       "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      3a61ae28a8ff724921bb1b3639982bdfaa58e1d9c8ae5a07bbcaa49809a93776 ]]; then
+      ee5c2bbac5dfb07ce0fc09e6392e8a9b31d30b11cdc9d28e56d4cda279947473 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -129,22 +129,29 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'Always enter SELinuxFS' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_context_valid_with_policydb' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_validate_context' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_reject_hidden_context' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_context_has_type(context, KERNEL_SU_DOMAIN)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_context_has_type(context, KERNEL_SU_FILE)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'is_ksu_domain()' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_FILE);' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_compute_av_user_with_policydb' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_reported_policyload' "$SELINUX_HIDE_SOURCE" || \
    grep -Fq 'seqno = 1;' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq 'ksu_selinux_hide_backup_policy(db);' "$SELINUX_RULES_SOURCE"; then
-  echo "KSUN SELinux-hide status/access/context/sockcreate parity patch is missing" >&2
+   ! grep -Fq 'ksu_selinux_hide_backup_policy(db);' "$SELINUX_RULES_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_KERNEL/selinux/selinux.c"; then
+  echo "KSUN SELinux-hide status/access/context and trusted SID-setup parity patch is missing" >&2
   exit 1
 fi
 if ! grep -Fq 'security_context_valid_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
    ! grep -Fq 'security_compute_av_user_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
-   ! grep -Fq 'ksu_selinux_hide_validate_context(value, size)' "$ROOT/security/selinux/hooks.c" || \
-   ! grep -Fq 'ksu_selinux_hide_validate_context(scontext, scontext_len)' "$ROOT/security/selinux/hooks.c" || \
+   ! grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext2)' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext)' "$ROOT/security/selinux/hooks.c" || \
+   ! grep -Fq 'selinux_hide_validate_netlink_sid(newsid, "socket_create")' "$ROOT/security/selinux/hooks.c" || \
    ! grep -Fq 'sk->sk_protocol == NETLINK_SELINUX' "$ROOT/security/selinux/hooks.c" || \
    ! grep -Fq 'sksec->sid != SECINITSID_KERNEL' "$ROOT/security/selinux/hooks.c"; then
-  echo "Linux 4.19 SELinux-hide policy helpers/sockcreate import/Netlink errno normalization are missing" >&2
+  echo "Linux 4.19 SELinux-hide hidden-SID import/Netlink checks are missing" >&2
   exit 1
 fi
 if ! grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_KERNEL/feature/sucompat.c"; then

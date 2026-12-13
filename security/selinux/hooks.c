@@ -4609,6 +4609,29 @@ static int socket_sockcreate_sid(const struct task_security_struct *tsec,
 				       secclass, NULL, socksid);
 }
 
+#ifdef CONFIG_KSU
+static int selinux_hide_validate_netlink_sid(u32 sid, const char *operation)
+{
+	char *scontext;
+	u32 scontext_len;
+	int rc;
+
+	rc = security_sid_to_context(&selinux_state, sid, &scontext,
+				     &scontext_len);
+	if (rc)
+		return rc;
+
+	rc = ksu_selinux_hide_reject_hidden_context(scontext);
+	kfree(scontext);
+	if (rc == -EINVAL)
+		pr_info_ratelimited("selinux_hide: blocked NETLINK_SELINUX %s "
+				    "SID=%u comm=%s pid=%d euid=%u\n",
+				    operation, sid, current->comm,
+				    task_pid_nr(current), current_euid().val);
+	return rc;
+}
+#endif
+
 static int sock_has_perm(struct sock *sk, u32 perms)
 {
 	struct sk_security_struct *sksec = sk->sk_security;
@@ -4618,13 +4641,38 @@ static int sock_has_perm(struct sock *sk, u32 perms)
 	if (sksec->sid == SECINITSID_KERNEL)
 		return 0;
 
+#ifdef CONFIG_KSU
+	/* Cover inherited/already-labeled sockets before bind/options/read AVCs. */
+	if (sk->sk_family == PF_NETLINK &&
+	    sk->sk_protocol == NETLINK_SELINUX) {
+		int rc = selinux_hide_validate_netlink_sid(sksec->sid,
+							   "socket permission");
+
+		if (rc && rc != -EAGAIN)
+			return rc;
+	}
+#endif
+
 	ad.type = LSM_AUDIT_DATA_NET;
 	ad.u.net = &net;
 	ad.u.net->sk = sk;
 
-	return avc_has_perm(&selinux_state,
-			    current_sid(), sksec->sid, sksec->sclass, perms,
-			    &ad);
+	{
+		int rc = avc_has_perm(&selinux_state, current_sid(), sksec->sid,
+				      sksec->sclass, perms, &ad);
+
+#ifdef CONFIG_KSU
+		if (rc == -EACCES && sk->sk_family == PF_NETLINK &&
+		    sk->sk_protocol == NETLINK_SELINUX)
+			pr_info_ratelimited("selinux_hide: NETLINK_SELINUX AVC "
+					    "deny perm=0x%x sid=%u class=%u "
+					    "uid=%u comm=%s pid=%d\n",
+					    perms, sksec->sid, sksec->sclass,
+					    current_uid().val, current->comm,
+					    task_pid_nr(current));
+#endif
+		return rc;
+	}
 }
 
 static int selinux_socket_create(int family, int type,
@@ -4645,28 +4693,30 @@ static int selinux_socket_create(int family, int type,
 
 #ifdef CONFIG_KSU
 	/*
-	 * A sockcreate SID may predate the import check (for example, if the
-	 * feature was toggled).  For NETLINK_SELINUX, reject a hidden explicit
-	 * target before SOCKET__CREATE can turn it into a policy oracle.
+	 * Validate the final SID (explicit sockcreate or policy transition)
+	 * before SOCKET__CREATE can distinguish a known KSU type with AVC denial
+	 * from an unknown type rejected at context-to-SID conversion.
 	 */
-	if (family == PF_NETLINK && protocol == NETLINK_SELINUX &&
-	    current_uid().val >= 10000 && tsec->sockcreate_sid) {
-		char *scontext;
-		u32 scontext_len;
-
-		rc = security_sid_to_context(&selinux_state, newsid, &scontext,
-					     &scontext_len);
-		if (rc)
-			return rc;
-		rc = ksu_selinux_hide_validate_context(scontext, scontext_len);
-		kfree(scontext);
+	if (family == PF_NETLINK && protocol == NETLINK_SELINUX) {
+		rc = selinux_hide_validate_netlink_sid(newsid, "socket_create");
 		if (rc && rc != -EAGAIN)
 			return rc;
 	}
 #endif
 
-	return avc_has_perm(&selinux_state,
-			    tsec->sid, newsid, secclass, SOCKET__CREATE, NULL);
+	rc = avc_has_perm(&selinux_state, tsec->sid, newsid, secclass,
+			  SOCKET__CREATE, NULL);
+#ifdef CONFIG_KSU
+	if (rc == -EACCES && family == PF_NETLINK &&
+	    protocol == NETLINK_SELINUX)
+		pr_info_ratelimited("selinux_hide: NETLINK_SELINUX socket_create "
+				    "AVC deny source_sid=%u target_sid=%u "
+				    "class=%u uid=%u comm=%s pid=%d\n",
+				    tsec->sid, newsid, secclass,
+				    current_uid().val, current->comm,
+				    task_pid_nr(current));
+#endif
+	return rc;
 }
 
 static int selinux_socket_post_create(struct socket *sock, int family,
@@ -6609,20 +6659,6 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
 		error = -EINVAL;
 	if (error)
 		return error;
-
-#ifdef CONFIG_KSU
-	/*
-	 * Keep sockcreate context import consistent with the SELinux-hide
-	 * snapshot.  This must run after PROCESS__SETSOCKCREATE authorization
-	 * but before the live SID table accepts KSU-only labels.
-	 */
-	if (!strcmp(name, "sockcreate") && current_uid().val >= 10000 &&
-	    size && str[0] && str[0] != '\n') {
-		error = ksu_selinux_hide_validate_context(value, size);
-		if (error && error != -EAGAIN)
-			return error;
-	}
-#endif
 
 	/* Obtain a SID for the context, if one was specified. */
 	if (size && str[0] && str[0] != '\n') {

@@ -189,10 +189,17 @@ jobs:
           grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'defer the status snapshot until SELinux is live' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_validate_context' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_context_has_type(context, KERNEL_SU_DOMAIN)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_context_has_type(context, KERNEL_SU_FILE)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'is_ksu_domain()' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_FILE);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
-          grep -Fq 'ksu_selinux_hide_validate_context(value, size)' security/selinux/hooks.c
-          grep -Fq 'ksu_selinux_hide_validate_context(scontext, scontext_len)' security/selinux/hooks.c
+          grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_DIR/kernel/selinux/selinux.c"
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext2)' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_trusted_context_to_secid' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext)' security/selinux/hooks.c
+          grep -Fq 'selinux_hide_validate_netlink_sid(newsid, "socket_create")' security/selinux/hooks.c
           grep -Fq 'susfs_init();' "$KSUN_DIR/kernel/core/init.c"
           grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_DIR/kernel/feature/sucompat.c"
           grep -Fq 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KSUN_DIR/kernel/Kconfig"
@@ -326,6 +333,8 @@ jobs:
             ksu_handle_sys_reboot
             ksu_handle_setresuid
             ksu_selinux_hide_validate_context
+            ksu_selinux_hide_reject_hidden_context
+            ksu_selinux_hide_trusted_context_to_secid
             susfs_init
             susfs_get_non_sus_mnt_id_from_mnt
             susfs_enable_log
@@ -408,7 +417,7 @@ jobs:
             echo 'Recommended manager: KernelSU_Next_v3.4.2_33355-release.apk (standard release; UAPI v5)'
             echo 'Manager signing pin: upstream Kbuild default size 0x3e6 and SHA-256 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7; release APK signer not independently re-verified here'
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled; this legacy Kconfig has no separate SUSFS inline-hook option'
-            echo 'SELinux hide v3: built-in status/pre-KSU policy snapshots; same-FD, context/access, and seqno parity; userspace NETLINK_SELINUX sends return EINVAL; app-UID sockcreate imports and explicit hidden-SID Netlink socket creates are rejected before policy-oracle checks'
+            echo 'SELinux hide v4: built-in status/pre-KSU policy snapshots; same-FD, context/access, and seqno parity; userspace NETLINK_SELINUX sends return EINVAL; hidden KSU/KSU-file SID imports and Netlink socket SIDs return EINVAL for app-UID non-KSU callers; trusted KernelSU credential/SID setup retains the live-policy conversion path'
             echo 'Kernel-side fix: manager only toggles the feature through UAPI v5; it cannot repair kernel SELinuxFS output on its own'
             echo 'SUSFS AVC log spoofing changes audit-label rendering only; it does not alter SELinuxFS status or access decisions'
             echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter and upstream logging enabled (runtime logging starts off); AVC log spoofing gated by CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING with root-only /proc/susfs_avc_spoof state/hit reporting; hidden module names and mount-prefix lists remain unsupported by this built-in provider; A05m SUS_PATH owner-UID behavior retained'
@@ -419,16 +428,16 @@ jobs:
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v3-netlink.zip Image build-info.txt effective-config.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v3-netlink
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v3-netlink.zip
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid.zip
             artifacts/build-info.txt
             artifacts/effective-config.txt
           if-no-files-found: error
