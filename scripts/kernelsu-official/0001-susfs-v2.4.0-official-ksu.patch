@@ -847,6 +847,49 @@ index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..c25aa769a8b6d8eaf6a62f02d15276ac
      case 3:
          if (profile->allow_su) {
              profile->rp_config.profile.flags = FLAG_KSU_NO_NEW_PRIVS;
+diff --git a/kernel/preinit/runner/nolibc/sys.h b/kernel/preinit/runner/nolibc/sys.h
+index c5564f57deec88b8aa70291fcf6f9ca4dbc1d03f..ce899382d9b03d71c010a37f816622735c2ca8b8 100644
+--- a/kernel/preinit/runner/nolibc/sys.h
++++ b/kernel/preinit/runner/nolibc/sys.h
+@@ -352,17 +352,16 @@ pid_t sys_vfork(void)
+ {
+ #if defined(__NR_vfork)
+ 	return my_syscall0(__NR_vfork);
+-#else
++#elif defined(__NR_clone)
+ 	/*
+-	 * clone() could be used but has different argument orders per
+-	 * architecture.
++	 * Linux 4.19 arm64 has no vfork() syscall or clone3(), but clone()
++	 * with these flags provides equivalent vfork semantics. As in sys_fork(),
++	 * the remaining arguments are zero and flags is the first argument.
+ 	 */
+-	struct clone_args args = {
+-		.flags		= CLONE_VM | CLONE_VFORK,
+-		.exit_signal	= SIGCHLD,
+-	};
+-
+-	return my_syscall2(__NR_clone3, &args, sizeof(args));
++	return my_syscall5(__NR_clone, CLONE_VM | CLONE_VFORK | SIGCHLD,
++			   0, 0, 0, 0);
++#else
++	return -ENOSYS;
+ #endif
+ }
+ #endif
+diff --git a/kernel/preinit/runner/nolibc/sys/mount.h b/kernel/preinit/runner/nolibc/sys/mount.h
+index e39ec02ea24c00c34c22c70d618d6e19bfaa96a1..f0e8574ece9fab2af7339d66c48500a5361bc700 100644
+--- a/kernel/preinit/runner/nolibc/sys/mount.h
++++ b/kernel/preinit/runner/nolibc/sys/mount.h
+@@ -12,8 +12,6 @@
+ 
+ #include "../sys.h"
+ 
+-#include <linux/mount.h>
+-
+ /*
+  * int mount(const char *source, const char *target,
+  *           const char *fstype, unsigned long flags,
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
 index 67cd90871a6eb2c9499bde557f4e715c62a216e3..bb2cbb404a316884b9235c28b6d59337599792a1 100644
 --- a/kernel/runtime/ksud_integration.c
