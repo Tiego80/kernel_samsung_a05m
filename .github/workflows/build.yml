@@ -105,6 +105,11 @@ jobs:
               tail -n 120 "$setup_log"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            diagnostic="$(tail -n 80 "$setup_log")"
+            diagnostic="${diagnostic//'%'/'%25'}"
+            diagnostic="${diagnostic//$'\r'/'%0D'}"
+            diagnostic="${diagnostic//$'\n'/'%0A'}"
+            echo "::error title=KernelSU-Next setup details::$diagnostic"
             echo "::error title=KernelSU-Next setup::setup-kernelsu.sh exited with status $setup_status"
             exit "$setup_status"
           fi
