@@ -402,7 +402,7 @@ jobs:
             echo 'Recommended manager: KernelSU_Next_v3.4.2_33355-release.apk (standard release; UAPI v5)'
             echo 'Manager signing pin: upstream Kbuild default size 0x3e6 and SHA-256 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7; release APK signer not independently re-verified here'
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled; this legacy Kconfig has no separate SUSFS inline-hook option'
-            echo 'SELinux hide: built-in status snapshots preserve live sequence, policyload, enforcing and deny_unknown under the SELinux status lock; late-load normalization only; access transaction response seqno remains stock-compatible at 1'
+            echo 'SELinux hide: Linux 4.19 built-in status snapshot plus immutable pre-KSU policy snapshot for context/access queries; access seqno follows reported policyload; same-FD invalid contexts consume the transaction; userspace NETLINK_SELINUX sends return EINVAL'
             echo 'Kernel-side fix: manager only toggles the feature through UAPI v5; it cannot repair kernel SELinuxFS output on its own'
             echo 'SUSFS AVC log spoofing changes audit-label rendering only; it does not alter SELinuxFS status or access decisions'
             echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter and upstream logging enabled (runtime logging starts off); AVC log spoofing gated by CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING with root-only /proc/susfs_avc_spoof state/hit reporting; hidden module names and mount-prefix lists remain unsupported by this built-in provider; A05m SUS_PATH owner-UID behavior retained'

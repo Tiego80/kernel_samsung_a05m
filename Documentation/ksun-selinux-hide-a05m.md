@@ -16,7 +16,7 @@ On this Linux 4.19 tree, `security/selinux/selinuxfs.c` has two relevant interfa
 - `/sys/fs/selinux/status`: `.open`, `.read`, and `.mmap`; the status struct contains `sequence`, `enforcing`, `policyload`, and `deny_unknown`. There is no ioctl in these status file operations.
 - `/sys/fs/selinux/context` and `access`: share `transaction_ops` (`write`, `read`, `release`, `llseek`). `selinux_transaction_write()` allocates one `simple_transaction` response per open, calls `write_op[]`, and the result is read back through `simple_transaction_read()`. There is no ioctl in these transaction operations either.
 
-KSUN legacy already hooks the status `.open`, a `file_operations.write` slot reached through `/sys/fs/selinux/context` for both context/access transactions, and `/proc/<pid>/attr/current`. It blocks known root-framework contexts, sanitizes access responses, and sets the returned access `seqno` to `1`, as official KSU does for its stock-policy access response. However, this legacy implementation does not implement official's complete `backup_sepolicy` query engine on this 4.19 path; its access answer still originates in the live policy and the hide list is a targeted filter, not a complete copy of official policy-parity behavior.
+The initial KSUN legacy port only filtered a short list of labels in a shared `file_operations.write` hook and forced access `seqno=1`; it had no pre-rules policy view on Linux 4.19. The v2 change below keeps that compatible hook surface, but adds an immutable pre-KernelSU policy snapshot and routes context/access validation and access computation through it for the built-in 4.19 configuration. The separate status-page parity behavior remains in place.
 
 ### Source-level hypothesis and change
 
@@ -31,7 +31,17 @@ Before this patch, `ksu_selinux_hide_init_thread()` immediately called `selinux_
 5. Retains the existing normalization only for a late-loaded driver, where SELinux policy/re-enforcement may already have changed the visible counters.
 6. Serializes fake-page initialization so the init worker, second-stage, post-fs-data, and a status open cannot allocate competing snapshot pages.
 
-This targets the source-level ordering mismatch, not a proven Duck Detector bypass; it does not rewrite the booting KSUN/SUSFS integration. The `access` response continues to normalize its `seqno` to the stock-compatible value `1`; this patch does not add a stock-policy snapshot implementation.
+The status-page changes address the source-level ordering race but do not by themselves prove a Duck Detector bypass. The v2 part of `0003` adds the four requested SELinuxFS behavior changes on the Linux 4.19 built-in KSUN path:
+
+1. **Pre-rules policy snapshot:** `apply_kernelsu_rules()` calls `ksu_selinux_hide_backup_policy()` before editing the in-place 4.19 policy. It serializes/deserializes the stock policy and restores Android netlink capability bits omitted by `policydb_write()`. Contexts are parsed into temporary structures, not inserted into a second SID table, so repeated queries do not grow a synthetic SID table without bound. The snapshot is retained for kernel lifetime.
+2. **Same-FD transactions:** for app-UID context/access writes, the hook calls the original SELinuxFS transaction writer first, allowing `simple_transaction_get()` to consume the open-FD transaction. It then validates against the saved policy. If the live KSU-extended policy accepted a context that the snapshot rejects, the hook returns `-EINVAL` and clears the response size; a later write on that FD follows stock SELinuxFS and returns `-EBUSY`, not a second reusable `-EINVAL` or a successful response. Invalid→valid and invalid→invalid both take this path.
+3. **Context/access agreement:** context and access operands are parsed against the pre-KernelSU policy. A type introduced only by KernelSU is therefore invalid on both endpoints, and this check runs before class handling, including class 0. Valid access queries are computed against the saved policy rather than the KSU-expanded AV table.
+4. **Sequence parity:** access output uses the `policyload` value exposed by the fake status page (falling back to SELinux's current `latest_granting` if the page is not ready). It no longer hardcodes `seqno=1`. The status `sequence` field is a seqlock counter; the access `seqno` corresponds to status `policyload`, not necessarily to that counter.
+The SELinuxFS policy helpers are added in `security/selinux/ss/services.c` and declared in `services.h`. These are behavior-level changes, not string renames, and they do not remove KSU types from the live policy needed by KernelSU itself.
+
+Separately, the patch normalizes the `NETLINK_SELINUX` send path: this protocol is a kernel-to-userspace notification channel, and the kernel SELinux netlink socket has no userspace request handler. For a non-kernel-labeled socket, `selinux_socket_sendmsg()` now returns `-EINVAL` before the `SOCKET__WRITE` check can reveal a per-domain policy difference. The kernel-labeled socket used for notifications retains the normal permission check. Socket creation and receives/subscriptions are unchanged; the exact Duck Detector syscall probe has not been reproduced.
+
+The patch does not add the previous access-response denylist for a handful of DirtySepolicy pairs. Those secondary warnings and AVC audit traces remain lower-priority residuals; valid access queries now reflect the saved stock policy instead of a hardcoded mask or sequence.
 
 ## Manager, strings, and SUSFS AVC spoofing
 
@@ -43,6 +53,15 @@ The built-in SUSFS AVC-spoof path in `security/selinux/avc.c` changes target-con
 
 ## Validation and limits
 
-The workflow is configured to check patch checksums/application, the effective config, linked KSUN/SUSFS symbols, and the Linux 4.19 Image using Clang r383902, `KCFLAGS=-w`, `LD=ld.lld`, and `KALLSYMS_ALL=y`; this workflow has not yet been dispatched for the current changes. Even a successful CI build cannot validate a live status mmap or Duck Detector result. The final Image still needs boot/Manager/Duck testing on the A05m.
+The normal build workflow checks patch checksums/application, effective config, linked KSUN/SUSFS symbols, and the Linux 4.19 Image using Clang r383902, `KCFLAGS=-w`, `LD=ld.lld`, and `KALLSYMS_ALL=y`. A successful CI build verifies compilation and artifact production only; it cannot validate a live status mmap or the Duck Detector verdict. The previous status-only Image still reported DANGER on-device; this v2 Image must be tested separately.
 
-Residual risks: the fake status is a snapshot, not a live mirror after later policy reloads or enforcement changes; KSUN's legacy context filter is narrower than official KSU's backup-policy implementation; privileged callers and alternate policy-export/SELinux interfaces are outside the user-UID SELinuxFS hooks; and string/log/package-based checks may still identify KSU. No claim of universal hiding or guaranteed Duck Detector bypass is made from a successful build alone.
+Residual Linux 4.19 limits: the hide policy is a one-time snapshot and will not track a later policy reload; if policy serialization/backup creation fails, the kernel logs that failure and the explicit type list is only a fallback, not full policy parity. The fake status page is also a snapshot, not a live mirror after later policy reloads or enforcement changes. NETLINK_SELINUX normalization covers userspace-socket `sendmsg` only (not socket creation or receives), and the exact detector syscall sequence has not been reproduced on-device. Privileged callers and alternate policy-export/SELinux interfaces remain outside these user-UID hooks, and strings/log/package-based checks may still identify KSU. No claim of universal hiding or a clean Duck Detector verdict is made from a successful build alone.
+
+## Clean on-device test plan
+
+1. Start from the requested clean-stock baseline with clean `/data/adb`; install only the matching KernelSU-Next Manager and confirm it reports the kernel as Working.
+2. Enable **Hide SELinux modification** and verify it remains enabled after reboot.
+3. Repeat Duck Detector's same-FD sequence with invalid→valid and invalid→invalid context writes. The expected stock-like pattern is first write `EINVAL`, then second write `EBUSY` on that same FD; a new FD should be required for the next transaction.
+4. Compare `/sys/fs/selinux/context` and `/sys/fs/selinux/access` for `ksu` / `ksu_file`, including access class 0: both should report invalid-context behavior. For valid access requests, compare access `seqno` to the reported status `policyload`.
+5. Under KSU and nonexistent labels, first confirm whether `NETLINK_SELINUX` sockets can be created, then send the same valid message and verify both userspace-socket sends return `EINVAL`. Also check status mmap, enforcing state, root/Manager operations, Wi-Fi, and Bluetooth after boot.
+6. Record the exact Duck Detector version, output, AVC/audit log, and test sequence. A CI artifact is not a substitute for this runtime check.

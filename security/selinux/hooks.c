@@ -4962,6 +4962,19 @@ static int selinux_socket_accept(struct socket *sock, struct socket *newsock)
 static int selinux_socket_sendmsg(struct socket *sock, struct msghdr *msg,
 				  int size)
 {
+	struct sk_security_struct *sksec = sock->sk->sk_security;
+
+	/*
+	 * NETLINK_SELINUX is a kernel-to-userspace notification channel, not a
+	 * userspace request interface.  Normalize sends from userspace before
+	 * SOCKET__WRITE can disclose per-domain policy; kernel notifications use
+	 * a kernel-labeled socket and retain the normal permission check below.
+	 */
+	if (sock->sk->sk_family == PF_NETLINK &&
+	    sock->sk->sk_protocol == NETLINK_SELINUX &&
+	    sksec->sid != SECINITSID_KERNEL)
+		return -EINVAL;
+
 	return sock_has_perm(sock->sk, SOCKET__WRITE);
 }
 

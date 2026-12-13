@@ -23,7 +23,7 @@ if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
       98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
       "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      0bbd25320a0164c5df40cab5a962ae725bd50a1410231b2f0f50b273e038fc70 ]]; then
+      81f78b4e8bceac8bda5a268fa202e13133fd22ac37189bd3d66ece25b2b685a1 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -118,14 +118,28 @@ if [[ "$KSUN_GIT_COUNT" != "3038" || "$KSUN_REPORTED_VERSION" != "$KSUN_VERSION"
   exit 1
 fi
 SELINUX_HIDE_SOURCE="$KSUN_KERNEL/feature/selinux_hide.c"
+SELINUX_RULES_SOURCE="$KSUN_KERNEL/selinux/rules.c"
 if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq '!READ_ONCE(selinux_state.initialized)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'if (!rs->policyload && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'if (!rs->enforcing && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'defer the status snapshot until SELinux is live' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq 'if (ksu_late_loaded)' "$SELINUX_HIDE_SOURCE"; then
-  echo "KSUN SELinux-hide status snapshot parity patch is missing" >&2
+   ! grep -Fq 'if (ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'Always enter SELinuxFS' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'security_context_valid_with_policydb' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'security_compute_av_user_with_policydb' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_reported_policyload' "$SELINUX_HIDE_SOURCE" || \
+   grep -Fq 'seqno = 1;' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_backup_policy(db);' "$SELINUX_RULES_SOURCE"; then
+  echo "KSUN SELinux-hide status/access/context parity patch is missing" >&2
+  exit 1
+fi
+if ! grep -Fq 'security_context_valid_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'security_compute_av_user_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'sk->sk_protocol == NETLINK_SELINUX' "$ROOT/security/selinux/hooks.c" || \
+   ! grep -Fq 'sksec->sid != SECINITSID_KERNEL' "$ROOT/security/selinux/hooks.c"; then
+  echo "Linux 4.19 SELinux-hide policy helpers/netlink errno normalization are missing" >&2
   exit 1
 fi
 if ! grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_KERNEL/feature/sucompat.c"; then

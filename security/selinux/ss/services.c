@@ -1507,6 +1507,105 @@ static int context_struct_to_sid(struct selinux_state *state,
 	return sidtab_context_to_sid(sidtab, context, sid);
 }
 
+/*
+ * Parse a context against an immutable policy snapshot without inserting a
+ * synthetic SID into the backup table.  SELinuxFS query traffic can contain
+ * arbitrary valid contexts, so SID insertion here would make the snapshot's
+ * memory usage grow without bound.
+ */
+static int security_context_to_struct_with_policydb(struct policydb *policydb,
+						    const char *scontext,
+						    u32 scontext_len,
+						    struct context *context,
+						    gfp_t gfp_flags)
+{
+	char *scontext2;
+	int rc;
+
+	if (!policydb || !scontext || !context || !scontext_len)
+		return -EINVAL;
+
+	scontext2 = kmemdup_nul(scontext, scontext_len, gfp_flags);
+	if (!scontext2)
+		return -ENOMEM;
+
+	/* A NULL SID table is safe with SECSID_NULL: no MLS default lookup occurs. */
+	rc = string_to_context_struct(policydb, NULL, scontext2, context,
+				      SECSID_NULL);
+	kfree(scontext2);
+	return rc;
+}
+
+int security_context_valid_with_policydb(struct policydb *policydb,
+					 const char *scontext,
+					 u32 scontext_len,
+					 gfp_t gfp_flags)
+{
+	struct context context;
+	int rc;
+
+	rc = security_context_to_struct_with_policydb(policydb, scontext,
+						      scontext_len, &context,
+						      gfp_flags);
+	if (!rc)
+		context_destroy(&context);
+	return rc;
+}
+
+/*
+ * Compute SELinuxFS access against the saved policy.  Contexts are parsed into
+ * temporary structures rather than assigned permanent entries in a SID table.
+ */
+int security_compute_av_user_with_policydb(struct policydb *policydb,
+					   const char *scontext,
+					   u32 scontext_len,
+					   const char *tcontext,
+					   u32 tcontext_len,
+					   u16 tclass, u32 seqno,
+					   struct av_decision *avd,
+					   gfp_t gfp_flags)
+{
+	struct context source, target;
+	int rc;
+
+	if (!policydb || !avd)
+		return -EINVAL;
+
+	rc = security_context_to_struct_with_policydb(policydb, scontext,
+						      scontext_len, &source,
+						      gfp_flags);
+	if (rc)
+		return rc;
+
+	rc = security_context_to_struct_with_policydb(policydb, tcontext,
+						      tcontext_len, &target,
+						      gfp_flags);
+	if (rc) {
+		context_destroy(&source);
+		return rc;
+	}
+
+	avd->allowed = 0;
+	avd->auditallow = 0;
+	avd->auditdeny = 0xffffffff;
+	avd->seqno = seqno;
+	avd->flags = 0;
+	if (ebitmap_get_bit(&policydb->permissive_map, source.type))
+		avd->flags |= AVD_FLAGS_PERMISSIVE;
+
+	if (unlikely(!tclass)) {
+		if (policydb->allow_unknown)
+			avd->allowed = 0xffffffff;
+	} else {
+		context_struct_compute_av(policydb, &source, &target, tclass, avd,
+					  NULL);
+	}
+
+	context_destroy(&target);
+	context_destroy(&source);
+	return 0;
+}
+
 static int security_context_to_sid_core(struct selinux_state *state,
 					const char *scontext, u32 scontext_len,
 					u32 *sid, u32 def_sid, gfp_t gfp_flags,
