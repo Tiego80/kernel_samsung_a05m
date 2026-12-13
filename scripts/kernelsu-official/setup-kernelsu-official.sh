@@ -9,7 +9,7 @@ KSU_URL="https://github.com/tiann/KernelSU.git"
 KSU_TAG="v3.3.2"
 KSU_COMMIT="fdd2012b811825045f757d6dc502707558f140f7"
 PATCH="$ROOT/scripts/kernelsu-official/0001-susfs-v2.4.0-official-ksu.patch"
-PATCH_SHA256="00516e3fa38cb5461232d4963f048cd590403258612074cb4411fa58649d3175"
+PATCH_SHA256="85a85852c6f9ce494f72b2bee217e06285fdb7c8eafe7564c333c911b39e21fd"
 
 if [[ ! -f "$PATCH" ]]; then
   echo "Official KernelSU SUSFS compatibility patch is missing: $PATCH" >&2
@@ -89,6 +89,21 @@ if ! grep -Fq 'config KSU_SUSFS_LEGACY_REBOOT_COMPAT' "$KSU_REPO/kernel/Kconfig"
    grep -Fq '#include <linux/pgtable.h>' "$KSU_REPO/kernel/feature/sucompat.c" || \
    grep -Fq '#include <uapi/linux/mount.h>' "$KSU_REPO/kernel/infra/su_mount_ns.c"; then
   echo "Pinned official KSU SUSFS compatibility integration is incomplete" >&2
+  exit 1
+fi
+if ! grep -Fq 'copy_from_user_nofault(dst, src, size) probe_user_read(dst, src, size)' "$KSU_REPO/kernel/infra/uaccess_compat.h" || \
+   ! grep -Fq 'copy_to_user_nofault(dst, src, size) probe_user_write(dst, src, size)' "$KSU_REPO/kernel/infra/uaccess_compat.h" || \
+   ! grep -Fq 'copy_from_kernel_nofault(dst, src, size) probe_kernel_read(dst, src, size)' "$KSU_REPO/kernel/infra/uaccess_compat.h" || \
+   ! grep -Fq 'copy_to_kernel_nofault(dst, src, size) probe_kernel_write(dst, src, size)' "$KSU_REPO/kernel/infra/uaccess_compat.h" || \
+   ! grep -Fq 'ksu_seccomp_filter_release put_seccomp_filter' "$KSU_REPO/kernel/policy/app_profile.c" || \
+   ! grep -Fq '#define symtab_search(s, name) hashtab_search((s)->table, name)' "$KSU_REPO/kernel/feature/selinux_hide.c" || \
+   ! grep -Fq 'wrapper_sec->initialized = LABEL_INITIALIZED' "$KSU_REPO/kernel/infra/file_wrapper.c" || \
+   ! grep -Fq 'ksu_inode_mode_to_security_class(wrapper_inode->i_mode)' "$KSU_REPO/kernel/infra/file_wrapper.c" || \
+   ! grep -Fq 'ksyscall(mount, NULL, root_name, NULL, MS_PRIVATE | MS_REC, NULL)' "$KSU_REPO/kernel/infra/su_mount_ns.c" || \
+   ! grep -Fq '#include <linux/sched/task.h>' "$KSU_REPO/kernel/policy/allowlist.c" || \
+   ! grep -Fq '#include <linux/sched/signal.h>' "$KSU_REPO/kernel/supercall/dispatch.c" || \
+   ! grep -Fq '#include <linux/sched/task.h>' "$KSU_REPO/kernel/supercall/dispatch.c"; then
+  echo "Linux 4.19 unresolved-symbol compatibility integration is incomplete" >&2
   exit 1
 fi
 if ! grep -Fq 'config KSU_SELINUX_419_POLICY_LOCK' "$KSU_REPO/kernel/Kconfig" || \

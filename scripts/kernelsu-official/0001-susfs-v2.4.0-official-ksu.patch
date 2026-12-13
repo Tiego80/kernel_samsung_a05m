@@ -130,7 +130,7 @@ index 7c4daa98b2222f2cf6889ffab8a2d3784f7a39b2..d35d50b0fd099b222b2f35c429503c17
  MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
  #endif
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb192dc9d2ea 100644
+index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..08d26328e2e32c45c6032b5a2e61223e86b7ef54 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,3 +1,5 @@
@@ -139,10 +139,14 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  #include "selinux_hide.h"
  #include "infra/symbol_resolver.h"
  #include "linux/jump_label.h"
-@@ -37,6 +39,14 @@
+@@ -37,6 +39,18 @@
  #include "hook/lsm_hook.h"
  #include "util.h"
  
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
++#define symtab_search(s, name) hashtab_search((s)->table, name)
++#endif
++
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +#define KSU_SELINUX_STATUS_LOCK() (selinux_state.ss->status_lock)
 +#define KSU_SELINUX_STATUS_PAGE() (selinux_state.ss->status_page)
@@ -154,7 +158,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  static DEFINE_MUTEX(selinux_hide_mutex);
  static bool ksu_selinux_hide_enabled __read_mostly = false;
  static bool ksu_selinux_hide_running __read_mostly = false;
-@@ -109,6 +119,15 @@ static write_op_fn orig_context_write, orig_access_write;
+@@ -109,6 +123,15 @@ static write_op_fn orig_context_write, orig_access_write;
  #define ksu_task_security_struct cred_security_struct
  #endif
  
@@ -170,7 +174,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  static ssize_t my_write_context(struct file *file, char *buf, size_t size)
  {
      // apply to all app uids
-@@ -458,15 +477,21 @@ static struct page *fake_status = NULL;
+@@ -458,15 +481,21 @@ static struct page *fake_status = NULL;
  
  static void initialize_fake_status()
  {
@@ -195,7 +199,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -502,7 +527,7 @@ static void initialize_fake_status()
+@@ -502,7 +531,7 @@ static void initialize_fake_status()
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -204,7 +208,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -745,11 +770,15 @@ void __exit ksu_selinux_hide_exit()
+@@ -745,11 +774,15 @@ void __exit ksu_selinux_hide_exit()
      }
      mutex_unlock(&selinux_hide_mutex);
      ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -222,7 +226,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  }
  
  void ksu_selinux_hide_drop_backup_if_unused()
-@@ -897,6 +926,10 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -897,6 +930,10 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
                                                 u32 *sid, u32 def_sid, gfp_t gfp_flags, u32 *orig_sid_p, int *orig_rc_p)
  {
      struct selinux_policy *orig_policy;
@@ -233,7 +237,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      struct policydb *policydb, *orig_policydb;
      struct sidtab *sidtab, *orig_sidtab;
      char *scontext2;
-@@ -919,11 +952,24 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -919,11 +956,24 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
          *orig_sid_p = SECSID_NULL;
  
      // removed: if (force)
@@ -259,7 +263,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      orig_policydb = &orig_policy->policydb;
      orig_sidtab = orig_policy->sidtab;
  
-@@ -956,13 +1002,21 @@ retry:
+@@ -956,13 +1006,21 @@ retry:
          *orig_sid_p = orig_sid;
      if (orig_rc == -ESTALE) {
          // retry after live policy reload
@@ -281,7 +285,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      if (orig_rc_p)
          *orig_rc_p = orig_rc;
      kfree(scontext2);
-@@ -1059,6 +1113,10 @@ out:
+@@ -1059,6 +1117,10 @@ out:
  static int security_context_to_sid_live(const char *scontext, u32 scontext_len, u32 *sid)
  {
      struct selinux_policy *policy;
@@ -292,7 +296,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      struct context context;
      char *scontext2;
      u32 backup_sid;
-@@ -1074,9 +1132,22 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1074,9 +1136,22 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
          return -ENOMEM;
  
      *sid = SECSID_NULL;
@@ -315,7 +319,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      rc = backup_string_to_context_struct(&backup_sepolicy->policydb, &policy->policydb, backup_sepolicy->sidtab,
                                           scontext2, &context, policy->latest_granting, SECSID_NULL);
      if (rc)
-@@ -1089,13 +1160,21 @@ retry:
+@@ -1089,13 +1164,21 @@ retry:
      context_destroy(&context);
      if (rc == -ESTALE) {
          // retry after live policy reload
@@ -337,7 +341,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
      kfree(scontext2);
      return rc;
  }
-@@ -1153,6 +1232,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
+@@ -1153,6 +1236,7 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
      return 0;
  }
  
@@ -345,7 +349,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, struct sidtab_entry *entry,
                                    char **scontext, u32 *scontext_len)
  {
-@@ -1166,37 +1246,65 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+@@ -1166,37 +1250,65 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
          sidtab_sid2str_put(sidtab, entry, *scontext, *scontext_len);
      return rc;
  }
@@ -425,7 +429,7 @@ index 9d4dd6ffbff56ff65eda9aa5a91615c76cc3e3d1..260356b91637c5f2eb43c9822f66eb19
  }
  
  static void avd_init(struct selinux_policy *policy, struct av_decision *avd)
-@@ -1228,13 +1336,21 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
+@@ -1228,13 +1340,21 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
      struct type_datum *target;
      u32 masked = 0;
  
@@ -485,6 +489,18 @@ index 003f86b615ffa26f4e50da452d5dcba2cd5ea6f9..64606ea9c1f0a15c882f73afa7d6868c
  
      if (unlikely(!memcmp(path, su_path, sizeof(su_path)))) {
          old_cred = override_creds(ksu_cred);
+diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
+index fdbb5dea8bde0c951c47d78d9accafb53e805e9d..e12ab06c188b5cc21a38bd9e4541a80b10522112 100644
+--- a/kernel/hook/arm64/patch_memory.c
++++ b/kernel/hook/arm64/patch_memory.c
+@@ -6,6 +6,7 @@
+ #ifdef __aarch64__
+ 
+ #include "../patch_memory.h"
++#include "infra/uaccess_compat.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "linux/cpumask.h"
+ #include "linux/gfp.h" // IWYU pragma: keep
 diff --git a/kernel/hook/setuid_hook.c b/kernel/hook/setuid_hook.c
 index 208c9199e9176e6909ef4a427714a744d3656946..ae960bea0dafbf5456418c65cd532efeb687a70a 100644
 --- a/kernel/hook/setuid_hook.c
@@ -546,7 +562,7 @@ index 208c9199e9176e6909ef4a427714a744d3656946..ae960bea0dafbf5456418c65cd532efe
      return 0;
  }
 diff --git a/kernel/infra/file_wrapper.c b/kernel/infra/file_wrapper.c
-index 795d94dab42b21e8f348169de1decdb86ae94c25..186f6de90da75747c9896aa943c113ffccff2d9e 100644
+index 795d94dab42b21e8f348169de1decdb86ae94c25..4fd4c954886c5259bbd082ce0bc6bd3c9f3f4aee 100644
 --- a/kernel/infra/file_wrapper.c
 +++ b/kernel/infra/file_wrapper.c
 @@ -87,6 +87,7 @@ static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
@@ -627,6 +643,107 @@ index 795d94dab42b21e8f348169de1decdb86ae94c25..186f6de90da75747c9896aa943c113ff
      p->ops.fadvise = fp->f_op->fadvise ? ksu_wrapper_fadvise : NULL;
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+@@ -437,11 +465,37 @@ static const struct dentry_operations ksu_file_wrapper_d_ops = { .d_dname = ksu_
+ // Borrow kernel's anon_inode_mnt, so that we don't need to mount one by ourselves.
+ static struct vfsmount *anon_inode_mnt __read_mostly;
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
++static u16 ksu_inode_mode_to_security_class(umode_t mode)
++{
++    switch (mode & S_IFMT) {
++    case S_IFSOCK:
++        return SECCLASS_SOCK_FILE;
++    case S_IFLNK:
++        return SECCLASS_LNK_FILE;
++    case S_IFREG:
++        return SECCLASS_FILE;
++    case S_IFBLK:
++        return SECCLASS_BLK_FILE;
++    case S_IFDIR:
++        return SECCLASS_DIR;
++    case S_IFCHR:
++        return SECCLASS_CHR_FILE;
++    case S_IFIFO:
++        return SECCLASS_FIFO_FILE;
++    default:
++        return SECCLASS_FILE;
++    }
++}
++#endif
++
+ static struct inode *ksu_anon_inode_make_secure_inode(const char *name, const struct inode *context_inode)
+ {
+     struct inode *inode;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+     const struct qstr qname = QSTR_INIT(name, strlen(name));
+     int error;
++#endif
+ 
+     if (unlikely(!anon_inode_mnt)) {
+         return ERR_PTR(-ENODEV);
+@@ -451,11 +505,19 @@ static struct inode *ksu_anon_inode_make_secure_inode(const char *name, const st
+     if (IS_ERR(inode))
+         return inode;
+     inode->i_flags &= ~S_PRIVATE;
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+     error = security_inode_init_security_anon(inode, &qname, context_inode);
+     if (error) {
+         iput(inode);
+         return ERR_PTR(error);
+     }
++#else
++    /* 4.19 lacks the anon-inode LSM hook; the wrapper inode is assigned its
++     * KernelSU SID before the file is published to userspace.
++     */
++    (void)name;
++    (void)context_inode;
++#endif
+     return inode;
+ }
+ 
+@@ -515,13 +577,11 @@ int ksu_install_file_wrapper(int fd)
+     }
+ 
+     /*
+-     * security_inode_init_security_anon() checks FILE__CREATE against the
+-     * current SELinux domain. A custom root profile may have already moved
+-     * this task into a restricted domain (for example shell), so create the
+-     * private wrapper inode with KernelSU's authorized credentials. The file
+-     * is not published until the caller's credentials have been restored and
+-     * its inode has been relabeled below.
+-    */
++     * Create under KernelSU's authorized credentials. Kernels with the anon-
++     * inode LSM hook check FILE__CREATE here; older kernels lack that hook.
++     * The file is not published until the caller's credentials are restored
++     * and its inode has been relabeled below.
++     */
+     old_cred = override_creds(ksu_cred);
+     wrapper_file = ksu_anon_inode_create_getfile_compat("[ksu_fdwrapper]", &file_wrapper_data->ops, file_wrapper_data,
+                                                         orig_file->f_flags, NULL);
+@@ -547,8 +607,22 @@ int ksu_install_file_wrapper(int fd)
+         ret = PTR_ERR(wrapper_sec);
+         goto out_put_wrapper_file;
+     }
+-    if (wrapper_sec)
++    if (wrapper_sec) {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 12, 0)
++        /*
++         * Older SELinux has no anon-inode initialization hook. Complete the
++         * inode label explicitly so inode_doinit_with_dentry() cannot replace
++         * the KernelSU SID when the wrapper is first checked.
++         */
++        spin_lock(&wrapper_sec->lock);
+         wrapper_sec->sid = ksu_file_sid;
++        wrapper_sec->sclass = ksu_inode_mode_to_security_class(wrapper_inode->i_mode);
++        wrapper_sec->initialized = LABEL_INITIALIZED;
++        spin_unlock(&wrapper_sec->lock);
++#else
++        wrapper_sec->sid = ksu_file_sid;
++#endif
++    }
+     // Install open file operation for inode.
+     wrapper_inode->i_fop = &ksu_file_wrapper_inode_fops;
+ 
 diff --git a/kernel/infra/seccomp_cache.c b/kernel/infra/seccomp_cache.c
 index a9d2b634c446428f2a8605d846cf2dba7d7b5700..77e11cec737aa78fc766b986680bb86012ad2ea1 100644
 --- a/kernel/infra/seccomp_cache.c
@@ -659,7 +776,7 @@ index a9d2b634c446428f2a8605d846cf2dba7d7b5700..77e11cec737aa78fc766b986680bb860
 +}
 +#endif
 diff --git a/kernel/infra/su_mount_ns.c b/kernel/infra/su_mount_ns.c
-index 5f6551bc1a6935e164aa71530e8a165285594845..1824b31ab7c0fdf385daf9f7f83797f547662351 100644
+index 5f6551bc1a6935e164aa71530e8a165285594845..6a5db4994d9d5c450a781dc9850643ddc31c11e0 100644
 --- a/kernel/infra/su_mount_ns.c
 +++ b/kernel/infra/su_mount_ns.c
 @@ -13,7 +13,6 @@
@@ -670,6 +787,38 @@ index 5f6551bc1a6935e164aa71530e8a165285594845..1824b31ab7c0fdf385daf9f7f83797f5
  
  #include "arch.h"
  #include "klog.h" // IWYU pragma: keep
+@@ -21,8 +20,10 @@
+ #include "infra/su_mount_ns.h"
+ #include "util.h"
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ extern int path_mount(const char *dev_name, struct path *path, const char *type_page, unsigned long flags,
+                       void *data_page);
++#endif
+ 
+ // global mode , need CAP_SYS_ADMIN and CAP_SYS_CHROOT to perform setns
+ static void ksu_mnt_ns_global(void)
+@@ -123,10 +124,20 @@ static void ksu_mnt_ns_individual(void)
+     }
+ 
+     // make root mount private
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+     struct path root_path;
+     get_fs_root(current->fs, &root_path);
+     int pm_ret = path_mount(NULL, &root_path, NULL, MS_PRIVATE | MS_REC, NULL);
+     path_put(&root_path);
++#else
++    /* Linux 4.19 has no path_mount(); mount("/", ...) resolves to fs->root. */
++    void __user *root_name = userspace_stack_buffer("/", sizeof("/"));
++    if (!root_name) {
++        pr_err("failed to prepare root path for mount namespace\n");
++        return;
++    }
++    int pm_ret = ksyscall(mount, NULL, root_name, NULL, MS_PRIVATE | MS_REC, NULL);
++#endif
+ 
+     if (pm_ret < 0) {
+         pr_err("failed to make root private, err: %d\n", pm_ret);
 diff --git a/kernel/infra/task_work_compat.h b/kernel/infra/task_work_compat.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..c5b05c01f00f0017adadde0a45012a18f1959cdf
@@ -692,10 +841,10 @@ index 0000000000000000000000000000000000000000..c5b05c01f00f0017adadde0a45012a18
 +#endif /* __KSU_TASK_WORK_COMPAT_H */
 diff --git a/kernel/infra/uaccess_compat.h b/kernel/infra/uaccess_compat.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6aa5f9053442af8b00e9bedea03a08b1660ca128
+index 0000000000000000000000000000000000000000..cbef4ce268411a477faab16f07dc8e14f265eb9b
 --- /dev/null
 +++ b/kernel/infra/uaccess_compat.h
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,46 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef __KSU_UACCESS_COMPAT_H
 +#define __KSU_UACCESS_COMPAT_H
@@ -705,6 +854,12 @@ index 0000000000000000000000000000000000000000..6aa5f9053442af8b00e9bedea03a08b1
 +
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
 +#include <linux/mm.h>
++
++/* Linux 4.19 exposes the same no-fault copies under probe_* names. */
++#define copy_from_user_nofault(dst, src, size) probe_user_read(dst, src, size)
++#define copy_to_user_nofault(dst, src, size) probe_user_write(dst, src, size)
++#define copy_from_kernel_nofault(dst, src, size) probe_kernel_read(dst, src, size)
++#define copy_to_kernel_nofault(dst, src, size) probe_kernel_write(dst, src, size)
 +
 +/* Match strncpy_from_user_nofault()'s return convention on Linux 4.19. */
 +static inline long ksu_strncpy_from_user_nofault(char *dst, const void __user *src, long count)
@@ -818,10 +973,18 @@ index 3b22cf72720585a69c10b9f788dc6628e520ba3d..0e80bbb38ccd3d2f6f60ee939e1074a0
  };
  
 diff --git a/kernel/policy/allowlist.c b/kernel/policy/allowlist.c
-index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..c25aa769a8b6d8eaf6a62f02d15276acdc5dae96 100644
+index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..180036ee6887aad1620158435b7338f842c2a425 100644
 --- a/kernel/policy/allowlist.c
 +++ b/kernel/policy/allowlist.c
-@@ -26,6 +26,7 @@
+@@ -3,6 +3,7 @@
+ #include <linux/rculist.h>
+ #include <linux/mutex.h>
+ #include <linux/task_work.h>
++#include <linux/sched/task.h>
+ #include <linux/capability.h>
+ #include <linux/compiler.h>
+ #include <linux/fs.h>
+@@ -26,6 +27,7 @@
  #include "uapi/supercall.h"
  #include "manager/manager_identity.h"
  #include "infra/su_mount_ns.h"
@@ -829,7 +992,7 @@ index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..c25aa769a8b6d8eaf6a62f02d15276ac
  #include "feature/shell_su_adb_only.h"
  
  #define FILE_MAGIC 0x7f4b5355 // ' KSU', u32
-@@ -540,7 +541,7 @@ void ksu_persistent_allow_list()
+@@ -540,7 +542,7 @@ void ksu_persistent_allow_list()
          goto put_task;
      }
      cb->func = do_persistent_allow_list;
@@ -838,7 +1001,7 @@ index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..c25aa769a8b6d8eaf6a62f02d15276ac
          kfree(cb);
          pr_warn("save_allow_list add task_work failed\n");
      }
-@@ -563,7 +564,7 @@ static void migrate_profile(u32 version, struct app_profile *profile)
+@@ -563,7 +565,7 @@ static void migrate_profile(u32 version, struct app_profile *profile)
                  pr_info("migrated domain of profile: %s\n", profile->key);
              }
          }
@@ -847,6 +1010,32 @@ index 0aa3c5f6a75cbbfe16de1d42ad8ef531d5bdb75e..c25aa769a8b6d8eaf6a62f02d15276ac
      case 3:
          if (profile->allow_su) {
              profile->rp_config.profile.flags = FLAG_KSU_NO_NEW_PRIVS;
+diff --git a/kernel/policy/app_profile.c b/kernel/policy/app_profile.c
+index 10d032620b3681c3cc16ac6b886b7f9976e77ff2..16ef1e4d34af1e1f338c90c74b40e04b48d6656b 100644
+--- a/kernel/policy/app_profile.c
++++ b/kernel/policy/app_profile.c
+@@ -64,7 +64,12 @@ void setup_groups(struct root_profile *profile, struct cred *cred)
+     put_group_info(group_info);
+ }
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ void seccomp_filter_release(struct task_struct *tsk);
++#define ksu_seccomp_filter_release seccomp_filter_release
++#else
++#define ksu_seccomp_filter_release put_seccomp_filter
++#endif
+ 
+ // https://cs.android.com/android/_/android/kernel/common/+/5346453405bf12d7ed6003f45dd47b71744fe1be
+ // Some 15-6.6 kernel have this backport while others don't have, e.g. Pixel 10
+@@ -118,7 +123,7 @@ static void disable_seccomp(void)
+     fake->sighand = NULL;
+ #endif
+ 
+-    seccomp_filter_release(fake);
++    ksu_seccomp_filter_release(fake);
+     kfree(fake);
+ }
+ 
 diff --git a/kernel/preinit/runner/nolibc/sys.h b/kernel/preinit/runner/nolibc/sys.h
 index c5564f57deec88b8aa70291fcf6f9ca4dbc1d03f..ce899382d9b03d71c010a37f816622735c2ca8b8 100644
 --- a/kernel/preinit/runner/nolibc/sys.h
@@ -911,6 +1100,18 @@ index 67cd90871a6eb2c9499bde557f4e715c62a216e3..bb2cbb404a316884b9235c28b6d59337
          goto fail;
  
      buf[buf_len - 1] = '\0';
+diff --git a/kernel/selinux/inode.c b/kernel/selinux/inode.c
+index 1aa11cc1dcbe2c0ad349e821f32fe0feb698da5b..4398acbdd0c5997a6b29fd3007be00543c9dcfe8 100644
+--- a/kernel/selinux/inode.c
++++ b/kernel/selinux/inode.c
+@@ -4,6 +4,7 @@
+ #include <linux/uaccess.h>
+ 
+ #include "objsec.h"
++#include "infra/uaccess_compat.h"
+ #include "selinux/selinux.h"
+ #include "infra/btf_parser.h"
+ #include "klog.h"
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
 index fe4cfd6bb69b4b93965b9e2c36f050a6484ccdb1..1676d928bb4480b544ff19f02840f1f520879c43 100644
 --- a/kernel/selinux/rules.c
@@ -1975,14 +2176,15 @@ index 51d6fa84562133cb8ac9575967840de39d119d0b..703c92eeaa9ab23326c1af376130c1fa
              return ksu_sulog_copy_empty_string(dst);
  
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index b7daf617da667d5afcf895b9c7db66a29f7dd209..b6a9e136bfa980bdffe35090747e74975c9726a0 100644
+index b7daf617da667d5afcf895b9c7db66a29f7dd209..f8f35daca3877b7fd0e147aa38701e32b6f9aaa5 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
-@@ -8,6 +8,7 @@
+@@ -8,6 +8,8 @@
  #include <linux/uaccess.h>
  #include <linux/version.h>
  #include <linux/thread_info.h>
 +#include <linux/sched/task.h>
++#include <linux/sched/signal.h>
  #include "uapi/supercall.h"
  #include "supercall/internal.h"
  #include "arch.h" // IWYU pragma: keep
