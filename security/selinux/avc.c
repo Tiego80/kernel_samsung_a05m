@@ -30,8 +30,9 @@
 #include <linux/audit.h>
 #include <linux/ipv6.h>
 #include <net/ipv6.h>
-#ifdef CONFIG_KSU_SUSFS
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 #include <linux/jump_label.h>
+#include <linux/susfs.h>
 #endif
 #include "avc.h"
 #include "avc_ss.h"
@@ -167,7 +168,7 @@ static void avc_dump_av(struct audit_buffer *ab, u16 tclass, u32 av)
 
 	audit_log_format(ab, " }");
 }
-#ifdef CONFIG_KSU_SUSFS
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 extern u32 susfs_ksu_sid;
 extern u32 susfs_priv_app_sid;
 extern struct static_key_false susfs_is_avc_log_spoofing_enabled;
@@ -198,17 +199,17 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
 	rc = security_sid_to_context(state, tsid, &scontext, &scontext_len);
 
 
-#ifdef CONFIG_KSU_SUSFS
-	if (static_branch_likely(&susfs_is_avc_log_spoofing_enabled)) {
-		if (unlikely(tsid == susfs_ksu_sid)) {
-			if (rc) {
-				audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
-			} else {
-				audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
-				kfree(scontext);
-			}
-			goto bypass_orig_flow;
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+	if (static_branch_unlikely(&susfs_is_avc_log_spoofing_enabled) &&
+	    susfs_ksu_sid && susfs_priv_app_sid && tsid == susfs_ksu_sid) {
+		susfs_avc_log_spoof_hit();
+		if (rc) {
+			audit_log_format(ab, " tsid=%d", susfs_priv_app_sid);
+		} else {
+			audit_log_format(ab, " tcontext=%s", "u:r:priv_app:s0:c512,c768");
+			kfree(scontext);
 		}
+		goto bypass_orig_flow;
 	}
 #endif
 
@@ -219,7 +220,7 @@ static void avc_dump_query(struct audit_buffer *ab, struct selinux_state *state,
 		kfree(scontext);
 	}
 
-#ifdef CONFIG_KSU_SUSFS
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 bypass_orig_flow:
 #endif
 	BUG_ON(!tclass || tclass >= ARRAY_SIZE(secclass_map));

@@ -164,10 +164,12 @@ struct st_susfs_priority_uid_filter {
 #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 
 /* avc log spoofing */
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 struct st_susfs_avc_log_spoofing {
 	bool                                    enabled;
 	int                                     err;
 };
+#endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 
 /* get enabled features */
 struct st_susfs_enabled_features {
@@ -240,7 +242,10 @@ void susfs_parse_priority_app_strings(void);
 bool susfs_is_priority_uid_filtered(uid_t uid);
 #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 void susfs_set_avc_log_spoofing(void __user **user_info);
+void susfs_avc_log_spoof_hit(void);
+#endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 
 void susfs_get_enabled_features(void __user **user_info);
 void susfs_show_variant(void __user **user_info);

@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0
+    name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -176,6 +176,10 @@ jobs:
           grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_DIR/kernel/feature/sucompat.c"
           grep -Fq 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KSUN_DIR/kernel/Kconfig"
           grep -Fq 'case CMD_SUSFS_SET_PRIORITY_UID_FILTER:' "$KSUN_DIR/kernel/supercall/supercall.c"
+          grep -Fq 'config KSU_SUSFS_AVC_LOG_SPOOFING' "$KSUN_DIR/kernel/Kconfig"
+          grep -Fq 'case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:' "$KSUN_DIR/kernel/supercall/supercall.c"
+          grep -Fq 'susfs_avc_log_spoof_proc_ops' fs/susfs.c
+          grep -Fq 'susfs_avc_log_spoof_hit' security/selinux/avc.c
           grep -Fq 'susfs_parse_priority_app_strings();' "$KSUN_DIR/kernel/manager/pkg_observer.c"
           grep -Fq '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
           if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
@@ -200,7 +204,8 @@ jobs:
             --enable KSU_SUSFS_SUS_MOUNT \
             --enable KSU_SUSFS_SUS_KSTAT \
             --enable KSU_SUSFS_SPOOF_UNAME \
-            --disable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_AVC_LOG_SPOOFING \
             --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable KSU_SUSFS_OPEN_REDIRECT \
@@ -236,7 +241,8 @@ jobs:
           require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_KSTAT=y'
           require_config 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y'
-          require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
+          require_config 'CONFIG_KSU_SUSFS_ENABLE_LOG=y'
+          require_config 'CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y'
           require_config 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
           require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
           require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
@@ -300,6 +306,10 @@ jobs:
             ksu_handle_setresuid
             susfs_init
             susfs_get_non_sus_mnt_id_from_mnt
+            susfs_enable_log
+            susfs_get_enabled_features
+            susfs_set_avc_log_spoofing
+            susfs_avc_log_spoof_hit
             susfs_is_priority_uid_filtered
             susfs_set_priority_uid_filter
           )
@@ -371,7 +381,7 @@ jobs:
             echo 'KernelSU-Next: legacy source pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, nearest upstream tag v3.4.0-legacy'
             echo 'KernelSU UAPI: version 5 (legacy manager compatibility patch)'
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
-            echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter enabled; A05m SUS_PATH owner-UID behavior retained'
+            echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter and upstream logging enabled (runtime logging starts off); AVC log spoofing gated by CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING with root-only /proc/susfs_avc_spoof state/hit reporting; hidden module names and mount-prefix lists remain unsupported by this built-in provider; A05m SUS_PATH owner-UID behavior retained'
             echo 'Manager signing pin: upstream Kbuild default size 0x3e6 and SHA-256 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7; APK was not independently checked'
             echo 'Manager Working status and SUSFS Supported status still require on-device verification'
             echo "Kernel source revision: $(git rev-parse HEAD)"
@@ -380,16 +390,16 @@ jobs:
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0.zip Image build-info.txt effective-config.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-gapfill.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-gapfill
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0.zip
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-gapfill.zip
             artifacts/build-info.txt
             artifacts/effective-config.txt
           if-no-files-found: error

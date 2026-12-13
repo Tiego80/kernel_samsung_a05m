@@ -2,7 +2,7 @@ diff --git a/kernel/Kconfig b/kernel/Kconfig
 index 946966dc..3c0e684c 100644
 --- a/kernel/Kconfig
 +++ b/kernel/Kconfig
-@@ -72,4 +72,63 @@ config KSU_SYSCALL_TABLE_HOOK
+@@ -72,4 +72,68 @@ config KSU_SYSCALL_TABLE_HOOK
  
  endchoice
  
@@ -36,6 +36,11 @@ index 946966dc..3c0e684c 100644
 +config KSU_SUSFS_ENABLE_LOG
 +	bool "Enable SuSFS kernel logging"
 +	depends on KSU_SUSFS
++	default n
++
++config KSU_SUSFS_AVC_LOG_SPOOFING
++	bool "Spoof KernelSU domain in SELinux AVC audit messages"
++	depends on KSU_SUSFS && SECURITY_SELINUX && PROC_FS
 +	default n
 +
 +config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
@@ -162,7 +167,7 @@ index 258ca819..962af3ee 100644
  static u32 cached_zygote_sid __read_mostly = 0;
  static u32 cached_adbd_sid __read_mostly = 0;
  static u32 cached_init_sid __read_mostly = 0;
-+#ifdef CONFIG_KSU_SUSFS
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 +u32 susfs_ksu_sid __read_mostly = 0;
 +u32 susfs_priv_app_sid __read_mostly = 0;
 +#endif
@@ -173,7 +178,7 @@ index 258ca819..962af3ee 100644
          cached_su_sid = 0;
      } else {
          pr_info("Cached su SID: %u\n", cached_su_sid);
-+#ifdef CONFIG_KSU_SUSFS
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 +        susfs_ksu_sid = cached_su_sid;
 +#endif
      }
@@ -183,7 +188,7 @@ index 258ca819..962af3ee 100644
          pr_info("Cached init SID: %u\n", cached_init_sid);
      }
  
-+#ifdef CONFIG_KSU_SUSFS
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 +    err = security_secctx_to_secid("u:r:priv_app:s0:c512,c768",
 +                                   strlen("u:r:priv_app:s0:c512,c768"),
 +                                   &susfs_priv_app_sid);
@@ -216,12 +221,14 @@ diff --git a/kernel/selinux/selinux.h b/kernel/selinux/selinux.h
 index f9f1b757..0fdfc9c7 100644
 --- a/kernel/selinux/selinux.h
 +++ b/kernel/selinux/selinux.h
-@@ -53,6 +53,12 @@ bool is_adbd(const struct cred *cred);
+@@ -53,6 +53,14 @@ bool is_adbd(const struct cred *cred);
  
  bool is_ksu_domain();
  
 +#ifdef CONFIG_KSU_SUSFS
 +bool susfs_is_current_ksu_domain(void);
++#endif
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 +extern u32 susfs_ksu_sid;
 +extern u32 susfs_priv_app_sid;
 +#endif
@@ -274,7 +281,7 @@ index 9c7ac7bb..2ee97b0e 100644
  
  #include "uapi/supercall.h"
  #include "supercall/internal.h"
-@@ -126,6 +129,81 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
+@@ -126,6 +129,83 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
  	if (magic1 != KSU_INSTALL_MAGIC1)
  		return 0;
  
@@ -335,9 +342,11 @@ index 9c7ac7bb..2ee97b0e 100644
 +			susfs_set_priority_uid_filter(arg);
 +			return 0;
 +#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 +		case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:
 +			susfs_set_avc_log_spoofing(arg);
 +			return 0;
++#endif
 +		case CMD_SUSFS_SHOW_ENABLED_FEATURES:
 +			susfs_get_enabled_features(arg);
 +			return 0;

@@ -20,7 +20,7 @@ fi
 if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       9d19de505e3c09a8ae34dd5fd8e0741ed3ba95f9a7da0e653a7357f805375c82 || \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
-      d1c94199e2bc75afaf6d01535a2b23a9c2c8b01165bc4abb140170405fdbee71 ]]; then
+      98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -125,6 +125,14 @@ if ! grep -Fq 'case CMD_SUSFS_SET_PRIORITY_UID_FILTER:' "$KSUN_KERNEL/supercall/
   echo "SUSFS priority UID filter command is not dispatched by KSUN" >&2
   exit 1
 fi
+if ! grep -Fq 'config KSU_SUSFS_AVC_LOG_SPOOFING' "$KSUN_KERNEL/Kconfig"; then
+  echo "SUSFS AVC spoofing Kconfig is missing from KSUN" >&2
+  exit 1
+fi
+if ! grep -Fq 'case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:' "$KSUN_KERNEL/supercall/supercall.c"; then
+  echo "SUSFS AVC spoofing command is not dispatched by KSUN" >&2
+  exit 1
+fi
 if ! grep -Fq 'susfs_parse_priority_app_strings();' "$KSUN_KERNEL/manager/pkg_observer.c"; then
   echo "SUSFS priority UID cache is not refreshed after packages.list changes" >&2
   exit 1
@@ -140,6 +148,12 @@ if ! grep -Fq 'CONFIG_KSU_MANUAL_HOOK' "$ROOT/fs/exec.c" || \
 fi
 if ! grep -Fq '#define SUSFS_VERSION "v2.4.0"' "$ROOT/include/linux/susfs.h"; then
   echo "This build requires the A05m SUSFS v2.4.0 core" >&2
+  exit 1
+fi
+if ! grep -Fq 'CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING' "$ROOT/fs/susfs.c" || \
+   ! grep -Fq 'susfs_avc_log_spoof_proc_ops' "$ROOT/fs/susfs.c" || \
+   ! grep -Fq 'susfs_avc_log_spoof_hit' "$ROOT/security/selinux/avc.c"; then
+  echo "SUSFS AVC spoofing must have a gated kernel implementation and runtime state interface" >&2
   exit 1
 fi
 if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
@@ -168,4 +182,4 @@ echo "KernelSU-Next source pin: $KSUN_COMMIT ($KSUN_TAG ancestry)"
 echo "KernelSU-Next patch 1 SHA-256: $(sha256sum "$MANUAL_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 2 SHA-256: $(sha256sum "$SUSFS_PATCH" | awk '{print $1}')"
 echo 'Hook backend: manual syscall hooks; Kprobes and syscall-table hooks must remain disabled.'
-echo 'SUSFS: v2.4.0 NON-GKI; priority UID filter enabled; SUS_PATH owner-UID behavior retained.'
+echo 'SUSFS: v2.4.0 NON-GKI; logging support enabled with runtime default off; SELinux AVC spoofing support gated by Kconfig and exposed through a stateful proc control; priority UID filter enabled; SUS_PATH owner-UID behavior retained.'

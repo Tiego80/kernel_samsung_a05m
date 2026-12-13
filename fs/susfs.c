@@ -20,6 +20,11 @@
 #include <linux/delay.h>
 #include <linux/workqueue.h>
 #include <linux/fsnotify_backend.h>
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+#include <linux/atomic.h>
+#include <linux/module.h>
+#include <linux/proc_fs.h>
+#endif
 #include <linux/jump_label.h>
 #include <linux/version.h> // We need check kernel version.
 #include <linux/security.h>
@@ -73,11 +78,25 @@ static inline void *susfs_kvmalloc(size_t size, gfp_t flags)
 #endif
 
 #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
-DEFINE_STATIC_KEY_TRUE(susfs_is_log_enabled);
-#define SUSFS_LOGI(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGE(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGI_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
-#define SUSFS_LOGE_RL(fmt, ...) if (static_branch_likely(&susfs_is_log_enabled)) pr_err_ratelimited("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+DEFINE_STATIC_KEY_FALSE(susfs_is_log_enabled);
+static DEFINE_MUTEX(susfs_log_state_lock);
+
+static void susfs_set_log_enabled_state(bool enabled)
+{
+	mutex_lock(&susfs_log_state_lock);
+	if (!!static_key_enabled(&susfs_is_log_enabled) != enabled) {
+		if (enabled)
+			static_branch_enable(&susfs_is_log_enabled);
+		else
+			static_branch_disable(&susfs_is_log_enabled);
+	}
+	mutex_unlock(&susfs_log_state_lock);
+}
+
+#define SUSFS_LOGI(fmt, ...) if (static_branch_unlikely(&susfs_is_log_enabled)) pr_info("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+#define SUSFS_LOGE(fmt, ...) if (static_branch_unlikely(&susfs_is_log_enabled)) pr_err("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+#define SUSFS_LOGI_RL(fmt, ...) if (static_branch_unlikely(&susfs_is_log_enabled)) pr_info_ratelimited("susfs:[%u][%d][%s] " fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
+#define SUSFS_LOGE_RL(fmt, ...) if (static_branch_unlikely(&susfs_is_log_enabled)) pr_err_ratelimited("susfs:[%u][%d][%s]" fmt, current_uid().val, current->pid, __func__, ##__VA_ARGS__)
 #else
 #define SUSFS_LOGI(fmt, ...)
 #define SUSFS_LOGE(fmt, ...)
@@ -1034,13 +1053,11 @@ void susfs_enable_log(void __user **user_info) {
 		goto out_copy_to_user;
 	}
 
-	if (info.enabled) {
-		static_branch_enable(&susfs_is_log_enabled);
+	susfs_set_log_enabled_state(info.enabled);
+	if (info.enabled)
 		pr_info("susfs: enable logging to kernel");
-	} else {
-		static_branch_disable(&susfs_is_log_enabled);
+	else
 		pr_info("susfs: disable logging to kernel");
-	}
 
 	info.err = 0;
 out_copy_to_user:
@@ -1909,31 +1926,111 @@ bool susfs_is_priority_uid_filtered(uid_t uid) {
 #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 
 /* susfs avc log spoofing */
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 DEFINE_STATIC_KEY_FALSE(susfs_is_avc_log_spoofing_enabled);
+static DEFINE_MUTEX(susfs_avc_log_spoof_state_lock);
+static atomic_t susfs_avc_log_spoof_hits = ATOMIC_INIT(0);
 
-void susfs_set_avc_log_spoofing(void __user **user_info) {
+static void susfs_set_avc_log_spoofing_state(bool enabled)
+{
+	mutex_lock(&susfs_avc_log_spoof_state_lock);
+	if (!!static_key_enabled(&susfs_is_avc_log_spoofing_enabled) != enabled) {
+		if (enabled) {
+			atomic_set(&susfs_avc_log_spoof_hits, 0);
+			static_branch_enable(&susfs_is_avc_log_spoofing_enabled);
+		} else {
+			static_branch_disable(&susfs_is_avc_log_spoofing_enabled);
+		}
+	}
+	mutex_unlock(&susfs_avc_log_spoof_state_lock);
+}
+
+void susfs_avc_log_spoof_hit(void)
+{
+	atomic_inc(&susfs_avc_log_spoof_hits);
+}
+
+static int susfs_avc_log_spoof_proc_show(struct seq_file *m, void *v)
+{
+	bool enabled = !!static_key_enabled(&susfs_is_avc_log_spoofing_enabled);
+	int hits = enabled ? atomic_read(&susfs_avc_log_spoof_hits) : 0;
+
+	seq_printf(m, "enabled=%u enter=%u hits=%d\n",
+		   enabled ? 1U : 0U, hits > 0 ? 1U : 0U, hits);
+	return 0;
+}
+
+static int susfs_avc_log_spoof_proc_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, susfs_avc_log_spoof_proc_show, NULL);
+}
+
+static ssize_t susfs_avc_log_spoof_proc_write(struct file *file,
+					      const char __user *user_buf,
+					      size_t count, loff_t *ppos)
+{
+	char value[3];
+	size_t len = count;
+
+	(void)file;
+	(void)ppos;
+	if (!count || count > sizeof(value))
+		return -EINVAL;
+	if (copy_from_user(value, user_buf, count))
+		return -EFAULT;
+
+	if (value[len - 1] == '\n')
+		len--;
+	if (len && value[len - 1] == '\r')
+		len--;
+	if (len != 1 || (value[0] != '0' && value[0] != '1'))
+		return -EINVAL;
+
+	susfs_set_avc_log_spoofing_state(value[0] == '1');
+	return count;
+}
+
+static const struct file_operations susfs_avc_log_spoof_proc_ops = {
+	.owner = THIS_MODULE,
+	.open = susfs_avc_log_spoof_proc_open,
+	.read = seq_read,
+	.write = susfs_avc_log_spoof_proc_write,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
+
+void susfs_set_avc_log_spoofing(void __user **user_info)
+{
 	struct st_susfs_avc_log_spoofing info = {0};
 
-	if (copy_from_user(&info, (struct st_susfs_avc_log_spoofing __user*)*user_info, sizeof(info))) {
+	if (copy_from_user(&info, (struct st_susfs_avc_log_spoofing __user *)*user_info,
+			   sizeof(info))) {
 		info.err = -EFAULT;
 		goto out_copy_to_user;
 	}
 
-	if (info.enabled) {
-		static_branch_enable(&susfs_is_avc_log_spoofing_enabled);
+	susfs_set_avc_log_spoofing_state(info.enabled);
+	if (info.enabled)
 		SUSFS_LOGI("enabling susfs_avc_log_spoofing\n");
-	} else {
-		static_branch_disable(&susfs_is_avc_log_spoofing_enabled);
+	else
 		SUSFS_LOGI("disabling susfs_avc_log_spoofing\n");
-	}
 
 	info.err = 0;
 out_copy_to_user:
-	if (copy_to_user(&((struct st_susfs_avc_log_spoofing __user*)*user_info)->err, &info.err, sizeof(info.err))) {
+	if (copy_to_user(&((struct st_susfs_avc_log_spoofing __user *)*user_info)->err,
+			 &info.err, sizeof(info.err))) {
 		info.err = -EFAULT;
 	}
 	SUSFS_LOGI("CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> ret: %d\n", info.err);
 }
+
+static void susfs_register_avc_log_spoof_proc(void)
+{
+	if (!proc_create("susfs_avc_spoof", 0600, NULL,
+			 &susfs_avc_log_spoof_proc_ops))
+		pr_warn("susfs: failed to create /proc/susfs_avc_spoof\n");
+}
+#endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 
 /* get susfs enabled features */
 static int __maybe_unused copy_config_to_buf(const char *config_string, char *buf_ptr, size_t *copied_size, size_t bufsize) {
@@ -1991,6 +2088,11 @@ void susfs_get_enabled_features(void __user **user_info) {
 #endif
 #ifdef CONFIG_KSU_SUSFS_ENABLE_LOG
 	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_ENABLE_LOG\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
+	if (info->err) goto out_copy_to_user;
+	buf_ptr = info->enabled_features + copied_size;
+#endif
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+	info->err = copy_config_to_buf("CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING\n", buf_ptr, &copied_size, SUSFS_ENABLED_FEATURES_SIZE);
 	if (info->err) goto out_copy_to_user;
 	buf_ptr = info->enabled_features + copied_size;
 #endif
@@ -2298,6 +2400,9 @@ static void susfs_run_extra_works(struct work_struct *work) {
 void susfs_init(void) {
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
+#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+	susfs_register_avc_log_spoof_proc();
+#endif
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
 }
 
