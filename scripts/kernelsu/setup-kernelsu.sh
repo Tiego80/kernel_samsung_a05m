@@ -56,11 +56,15 @@ fi
 # Fetch the real release tag and the selected commit, then deepen only the
 # selected commit's history. Kbuild uses the commit count and nearest tag to
 # calculate the manager-visible KernelSU version; no moving branch is used.
+echo "Fetching KernelSU-Next tag $KSUN_TAG"
 git -C "$KSUN_DIR" fetch --quiet --depth=1 origin \
   "refs/tags/$KSUN_TAG:refs/tags/$KSUN_TAG"
+echo "Fetching pinned KernelSU-Next commit $KSUN_COMMIT"
 git -C "$KSUN_DIR" fetch --quiet --depth=1 origin "$KSUN_COMMIT"
+echo "Checking out pinned KernelSU-Next commit"
 git -C "$KSUN_DIR" checkout --quiet --force --detach "$KSUN_COMMIT"
 if [[ "$(git -C "$KSUN_DIR" rev-parse --is-shallow-repository)" == true ]]; then
+  echo 'Fetching the pinned commit history for version calculation'
   git -C "$KSUN_DIR" fetch --quiet --unshallow origin "$KSUN_COMMIT"
 fi
 if [[ "$(git -C "$KSUN_DIR" rev-parse HEAD)" != "$KSUN_COMMIT" ]]; then
@@ -75,16 +79,20 @@ fi
 # This directory is a disposable generated checkout. Reset only tracked files
 # to the pin before applying the two repository-owned patches. Refuse unrelated
 # untracked files rather than allowing them into the kernel build.
+echo 'Resetting KernelSU-Next checkout to the pinned commit'
 git -C "$KSUN_DIR" reset --quiet --hard "$KSUN_COMMIT"
 if [[ -n "$(git -C "$KSUN_DIR" ls-files --others --exclude-standard)" ]]; then
   echo "Unexpected untracked files in generated KSUN checkout: $KSUN_DIR" >&2
   exit 1
 fi
 
+echo 'Applying KernelSU-Next manual-hook and UAPI v5 patch'
 git -C "$KSUN_DIR" apply --check "$MANUAL_PATCH"
 git -C "$KSUN_DIR" apply "$MANUAL_PATCH"
+echo 'Applying SUSFS v2.3.0 integration patch'
 git -C "$KSUN_DIR" apply --check "$SUSFS_PATCH"
 git -C "$KSUN_DIR" apply "$SUSFS_PATCH"
+echo 'Checking patched KernelSU-Next source'
 git -C "$KSUN_DIR" diff --check
 
 KSUN_KERNEL="$KSUN_DIR/kernel"

@@ -91,7 +91,23 @@ jobs:
           set -Eeuo pipefail
           export KSUN_DIR="$RUNNER_TEMP/ksu_next"
           echo "KSUN_DIR=$KSUN_DIR" >> "$GITHUB_ENV"
-          bash scripts/kernelsu/setup-kernelsu.sh
+          setup_log="$RUNNER_TEMP/ksun-setup.log"
+          set +e
+          bash scripts/kernelsu/setup-kernelsu.sh 2>&1 | tee "$setup_log"
+          setup_status=${PIPESTATUS[0]}
+          set -e
+          if [[ "$setup_status" -ne 0 ]]; then
+            {
+              echo '## KernelSU-Next integration failure'
+              echo
+              echo '```text'
+              echo "setup-kernelsu.sh exited with status $setup_status"
+              tail -n 120 "$setup_log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=KernelSU-Next setup::setup-kernelsu.sh exited with status $setup_status"
+            exit "$setup_status"
+          fi
 
       - name: Configure and build Image
         shell: bash
@@ -296,6 +312,11 @@ jobs:
           mkdir -p out
           if [[ -s out/failure-summary.txt ]]; then
             cp out/failure-summary.txt "$summary"
+          elif [[ -s "$RUNNER_TEMP/ksun-setup.log" ]]; then
+            {
+              echo 'KernelSU-Next integration step log:'
+              tail -n 150 "$RUNNER_TEMP/ksun-setup.log"
+            } > "$summary"
           elif [[ -s out/build.log ]]; then
             grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 40 > "$summary"
             if [[ ! -s "$summary" ]]; then
@@ -370,6 +391,7 @@ jobs:
             out/vmlinux.symbols
             out/vmlinux.undefined
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
+            ${{ runner.temp }}/ksun-setup.log
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
