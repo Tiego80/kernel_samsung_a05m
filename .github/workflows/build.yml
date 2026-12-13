@@ -268,9 +268,13 @@ jobs:
             fail_build 'Linux 4.19 min/max header compatibility was not applied.'
           fi
           if ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/supercall/dispatch.c" || \
+             ! grep -Fq '#include <linux/sched/signal.h>' "$RUNNER_TEMP/finasu/kernel/supercall/dispatch.c" || \
              ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/manager/dynamic_manager.c" || \
              ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/policy/allowlist.c"; then
             fail_build 'Linux 4.19 task reference helpers were not included.'
+          fi
+          if ! grep -Fq '#define symtab_search(s, name) hashtab_search((s)->table, name)' "$RUNNER_TEMP/finasu/kernel/feature/selinux_hide.c"; then
+            fail_build 'Linux 4.19 SELinux symbol-table lookup compatibility was not applied.'
           fi
           if ! grep -Fq '#define ksu_seccomp_filter_release put_seccomp_filter' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c" || \
              ! grep -Fq 'ksu_seccomp_filter_release(fake);' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c"; then

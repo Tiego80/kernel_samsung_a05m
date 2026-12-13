@@ -19,12 +19,16 @@ index a3bdb0b..8527cb1 100644
 +_Static_assert(sizeof(struct ksu_netisolate_event) == 40, "netisolate event ABI drift");
 +_Static_assert(sizeof(struct ksu_netisolate_events) == 2576, "netisolate events ABI drift");
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6..03d373c 100644
+index c504ad6..c999371 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -35,0 +36 @@
 +#include "selinux/objsec_compat.h"
-@@ -40,0 +42,8 @@
+@@ -40,0 +42,12 @@
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 9, 0)
++#define symtab_search(s, name) hashtab_search((s)->table, name)
++#endif
++
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 1, 0)
 +#define KSU_POLICYDB_TYPE(db, index) flex_array_get_ptr((db)->type_val_to_struct_array, index)
 +#elif LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 0)
@@ -33,7 +37,7 @@ index c504ad6..03d373c 100644
 +#define KSU_POLICYDB_TYPE(db, index) ((db)->type_val_to_struct[index])
 +#endif
 +
-@@ -47,0 +57,10 @@
+@@ -47,0 +61,10 @@
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +#define KSU_SELINUX_STATUS_LOCK() mutex_lock(&selinux_state.ss->status_lock)
 +#define KSU_SELINUX_STATUS_UNLOCK() mutex_unlock(&selinux_state.ss->status_lock)
@@ -44,66 +48,66 @@ index c504ad6..03d373c 100644
 +#define KSU_SELINUX_STATUS_PAGE (selinux_state.status_page)
 +#endif
 +
-@@ -83 +102 @@ static write_op_fn *selinux_write_op;
+@@ -83 +106 @@ static write_op_fn *selinux_write_op;
 -static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
 +static int security_context_to_sid_with_policy(ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
-@@ -85 +104 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -85 +108 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
 -static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
 +static int security_sid_to_context_with_policy(ksu_selinux_policy *policy, u32 sid, char **scontext,
-@@ -88 +107 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -88 +111 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
 -static void security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
 +static void security_compute_av_user_with_policy(ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
-@@ -457 +476 @@ static void initialize_fake_status(void)
+@@ -457 +480 @@ static void initialize_fake_status(void)
 -    mutex_lock(&selinux_state.status_lock);
 +    KSU_SELINUX_STATUS_LOCK();
-@@ -460 +479 @@ static void initialize_fake_status(void)
+@@ -460 +483 @@ static void initialize_fake_status(void)
 -    if (!selinux_state.status_page) {
 +    if (!KSU_SELINUX_STATUS_PAGE) {
-@@ -465 +484 @@ static void initialize_fake_status(void)
+@@ -465 +488 @@ static void initialize_fake_status(void)
 -    struct selinux_kernel_status *status = page_address(selinux_state.status_page);
 +    struct selinux_kernel_status *status = page_address(KSU_SELINUX_STATUS_PAGE);
-@@ -501 +520 @@ out:
+@@ -501 +524 @@ out:
 -    mutex_unlock(&selinux_state.status_lock);
 +    KSU_SELINUX_STATUS_UNLOCK();
-@@ -784 +803 @@ void __exit ksu_selinux_hide_exit()
+@@ -784 +807 @@ void __exit ksu_selinux_hide_exit()
 -    mutex_lock(&selinux_state.status_lock);
 +    KSU_SELINUX_STATUS_LOCK();
-@@ -788 +807 @@ void __exit ksu_selinux_hide_exit()
+@@ -788 +811 @@ void __exit ksu_selinux_hide_exit()
 -    mutex_unlock(&selinux_state.status_lock);
 +    KSU_SELINUX_STATUS_UNLOCK();
-@@ -926 +945 @@ out:
+@@ -926 +949 @@ out:
 -static int security_context_to_sid_with_policy(struct selinux_policy *policy, const char *scontext, u32 scontext_len,
 +static int security_context_to_sid_with_policy(ksu_selinux_policy *policy, const char *scontext, u32 scontext_len,
-@@ -929 +948 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
+@@ -929 +952 @@ static int security_context_to_sid_with_policy(struct selinux_policy *policy, co
 -    struct selinux_policy *orig_policy;
 +    ksu_selinux_policy *orig_policy;
-@@ -950 +969 @@ retry:
+@@ -950 +973 @@ retry:
 -    rcu_read_lock();
 +    ksu_policy_read_lock();
-@@ -953 +972 @@ retry:
+@@ -953 +976 @@ retry:
 -    orig_policy = rcu_dereference(selinux_state.policy);
 +    orig_policy = ksu_policy_current();
-@@ -980 +999 @@ retry:
+@@ -980 +1003 @@ retry:
 -        rcu_read_unlock();
 +        ksu_policy_read_unlock();
-@@ -986 +1005 @@ out_unlock:
+@@ -986 +1009 @@ out_unlock:
 -    rcu_read_unlock();
 +    ksu_policy_read_unlock();
-@@ -1070 +1089 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
+@@ -1070 +1093 @@ static int security_context_to_sid_live(const char *scontext, u32 scontext_len,
 -    struct selinux_policy *policy;
 +    ksu_selinux_policy *policy;
-@@ -1085,2 +1104,2 @@ retry:
+@@ -1085,2 +1108,2 @@ retry:
 -    rcu_read_lock();
 -    policy = rcu_dereference(selinux_state.policy);
 +    ksu_policy_read_lock();
 +    policy = ksu_policy_current();
-@@ -1097 +1116 @@ retry:
+@@ -1097 +1120 @@ retry:
 -        rcu_read_unlock();
 +        ksu_policy_read_unlock();
-@@ -1103 +1122 @@ out_unlock:
+@@ -1103 +1126 @@ out_unlock:
 -    rcu_read_unlock();
 +    ksu_policy_read_unlock();
-@@ -1160,0 +1180,9 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
+@@ -1160,0 +1184,9 @@ static int context_struct_to_string(struct policydb *p, struct context *context,
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +static int sidtab_entry_to_string(struct policydb *p, struct context *context, char **scontext,
 +                                  u32 *scontext_len)
@@ -113,18 +117,18 @@ index c504ad6..03d373c 100644
 +    return context_struct_to_string(p, context, scontext, scontext_len);
 +}
 +#else
-@@ -1173,0 +1202 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+@@ -1173,0 +1206 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
 +#endif
-@@ -1175 +1204 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
+@@ -1175 +1208 @@ static int sidtab_entry_to_string(struct policydb *p, struct sidtab *sidtab, str
 -static int security_sid_to_context_with_policy(struct selinux_policy *policy, u32 sid, char **scontext,
 +static int security_sid_to_context_with_policy(ksu_selinux_policy *policy, u32 sid, char **scontext,
-@@ -1179,0 +1209,3 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1179,0 +1213,3 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    struct context *context;
 +#else
-@@ -1180,0 +1213 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1180,0 +1217 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
 +#endif
-@@ -1192,0 +1226,9 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1192,0 +1230,9 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
 +#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 0, 0)
 +    context = sidtab_search(sidtab, sid);
 +    if (!context) {
@@ -134,22 +138,22 @@ index c504ad6..03d373c 100644
 +    }
 +    rc = sidtab_entry_to_string(policydb, context, scontext, scontext_len);
 +#else
-@@ -1199,2 +1240,0 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1199,2 +1244,0 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
 -    // removed: only_invalid
 -
-@@ -1201,0 +1242,2 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
+@@ -1201,0 +1246,2 @@ static int security_sid_to_context_with_policy(struct selinux_policy *policy, u3
 +#endif
 +    // removed: only_invalid
-@@ -1207 +1249 @@ out_unlock:
+@@ -1207 +1253 @@ out_unlock:
 -static void avd_init(struct selinux_policy *policy, struct av_decision *avd)
 +static void avd_init(ksu_selinux_policy *policy, struct av_decision *avd)
-@@ -1236 +1278 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
+@@ -1236 +1282 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
 -    source = policydb->type_val_to_struct[scontext->type - 1];
 +    source = KSU_POLICYDB_TYPE(policydb, scontext->type - 1);
-@@ -1242 +1284 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
+@@ -1242 +1288 @@ static void __nocfi type_attribute_bounds_av(struct policydb *policydb, struct c
 -    target = policydb->type_val_to_struct[tcontext->type - 1];
 +    target = KSU_POLICYDB_TYPE(policydb, tcontext->type - 1);
-@@ -1548 +1590 @@ static void context_struct_compute_av(struct policydb *policydb, struct context
+@@ -1548 +1594 @@ static void context_struct_compute_av(struct policydb *policydb, struct context
 -static void __nocfi security_compute_av_user_with_policy(struct selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
 +static void __nocfi security_compute_av_user_with_policy(ksu_selinux_policy *policy, u32 ssid, u32 tsid, u16 tclass,
 diff --git a/kernel/feature/sucompat.c b/kernel/feature/sucompat.c
@@ -1283,11 +1287,12 @@ index 57b2b82..d8d6429 100644
 @@ -10,0 +11 @@
 +#include "linux_4.19_compat.h"
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 715df2c..bf2099f 100644
+index 715df2c..b8e369d 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
-@@ -8,0 +9 @@
+@@ -8,0 +9,2 @@
 +#include <linux/sched/task.h>
++#include <linux/sched/signal.h>
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
 index 8624a8e..272f1d9 100644
 --- a/kernel/supercall/supercall.c

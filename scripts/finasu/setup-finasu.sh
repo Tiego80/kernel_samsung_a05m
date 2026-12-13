@@ -98,9 +98,14 @@ if ! grep -Fq '#include <linux/kernel.h>' "$FINASU_KERNEL/sulog/event.c" || \
   exit 1
 fi
 if ! grep -Fq '#include <linux/sched/task.h>' "$FINASU_KERNEL/supercall/dispatch.c" || \
+   ! grep -Fq '#include <linux/sched/signal.h>' "$FINASU_KERNEL/supercall/dispatch.c" || \
    ! grep -Fq '#include <linux/sched/task.h>' "$FINASU_KERNEL/manager/dynamic_manager.c" || \
    ! grep -Fq '#include <linux/sched/task.h>' "$FINASU_KERNEL/policy/allowlist.c"; then
   echo "FinaSU Linux 4.19 task reference helpers were not included" >&2
+  exit 1
+fi
+if ! grep -Fq '#define symtab_search(s, name) hashtab_search((s)->table, name)' "$FINASU_KERNEL/feature/selinux_hide.c"; then
+  echo "FinaSU Linux 4.19 SELinux symbol-table lookup compatibility was not applied" >&2
   exit 1
 fi
 if ! grep -Fq '#define ksu_seccomp_filter_release put_seccomp_filter' "$FINASU_KERNEL/policy/app_profile.c" || \
