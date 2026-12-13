@@ -267,8 +267,30 @@ jobs:
              grep -Fq '#include <linux/minmax.h>' "$RUNNER_TEMP/finasu/kernel/sulog/event.c"; then
             fail_build 'Linux 4.19 min/max header compatibility was not applied.'
           fi
-          if ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/supercall/dispatch.c"; then
-            fail_build 'Linux 4.19 task-list declarations were not included.'
+          if ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/supercall/dispatch.c" || \
+             ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/manager/dynamic_manager.c" || \
+             ! grep -Fq '#include <linux/sched/task.h>' "$RUNNER_TEMP/finasu/kernel/policy/allowlist.c"; then
+            fail_build 'Linux 4.19 task reference helpers were not included.'
+          fi
+          if ! grep -Fq '#define ksu_seccomp_filter_release put_seccomp_filter' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c" || \
+             ! grep -Fq 'ksu_seccomp_filter_release(fake);' "$RUNNER_TEMP/finasu/kernel/policy/app_profile.c"; then
+            fail_build 'Linux 4.19 seccomp filter-release compatibility was not applied.'
+          fi
+          if ! grep -Fq 'ksyscall(mount, NULL, root_path, NULL, MS_PRIVATE | MS_REC, NULL)' "$RUNNER_TEMP/finasu/kernel/infra/su_mount_ns.c" || \
+             ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)' "$RUNNER_TEMP/finasu/kernel/infra/su_mount_ns.c"; then
+            fail_build 'Linux 4.19 mount namespace compatibility was not applied.'
+          fi
+          if ! grep -Fq 'ksu_security_inode_init_security_anon_compat' "$RUNNER_TEMP/finasu/kernel/infra/file_wrapper.c" || \
+             ! grep -Fq '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)' "$RUNNER_TEMP/finasu/kernel/infra/file_wrapper.c"; then
+            fail_build 'Linux 4.19 anonymous inode SELinux compatibility was not applied.'
+          fi
+          if ! grep -Fq 'probe_kernel_write((dst), (src), (size))' "$RUNNER_TEMP/finasu/kernel/include/linux_4.19_compat.h" || \
+             ! grep -Fq 'strncpy_from_unsafe_user((dst), (src), (count))' "$RUNNER_TEMP/finasu/kernel/include/linux_4.19_compat.h"; then
+            fail_build 'Linux 4.19 no-fault access compatibility was not applied.'
+          fi
+          if ! grep -Fq 'return cred->security;' "$RUNNER_TEMP/finasu/kernel/include/selinux/objsec_compat.h" || \
+             ! grep -Fq 'return inode->i_security;' "$RUNNER_TEMP/finasu/kernel/include/selinux/objsec_compat.h"; then
+            fail_build 'Linux 4.19 SELinux object accessor compatibility was not applied.'
           fi
           if grep -Fq '#include <linux/mount.h>' "$RUNNER_TEMP/finasu/kernel/preinit/runner/nolibc/sys/mount.h" || \
              ! grep -Fq '#elif defined(__NR_clone)' "$RUNNER_TEMP/finasu/kernel/preinit/runner/nolibc/sys.h"; then
