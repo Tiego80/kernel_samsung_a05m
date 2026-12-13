@@ -11,7 +11,7 @@ KSUN_TAG="v3.4.0-legacy"
 KSUN_DIR="${KSUN_DIR:-${RUNNER_TEMP:-$ROOT}/ksu_next}"
 PATCH_DIR="$ROOT/scripts/kernelsu"
 MANUAL_PATCH="$PATCH_DIR/0001-manual-sucompat-retry-uapi5.patch"
-SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.3.0-ksun-integration.patch"
+SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration.patch"
 
 if [[ ! -f "$MANUAL_PATCH" || ! -f "$SUSFS_PATCH" ]]; then
   echo "Pinned KernelSU-Next integration patches are missing from $PATCH_DIR" >&2
@@ -20,7 +20,7 @@ fi
 if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       9d19de505e3c09a8ae34dd5fd8e0741ed3ba95f9a7da0e653a7357f805375c82 || \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
-      e7f19bfbf414b4cd94e795ecfbaa5f52a464468ecda0e2f3f112bc3dd38b0a80 ]]; then
+      d1c94199e2bc75afaf6d01535a2b23a9c2c8b01165bc4abb140170405fdbee71 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -87,7 +87,7 @@ fi
 echo 'Applying KernelSU-Next manual-hook and UAPI v5 patch'
 git -C "$KSUN_DIR" apply --check "$MANUAL_PATCH"
 git -C "$KSUN_DIR" apply "$MANUAL_PATCH"
-echo 'Applying SUSFS v2.3.0 integration patch'
+echo 'Applying SUSFS v2.4.0 integration patch'
 git -C "$KSUN_DIR" apply --check "$SUSFS_PATCH"
 git -C "$KSUN_DIR" apply "$SUSFS_PATCH"
 echo 'Checking patched KernelSU-Next source'
@@ -117,6 +117,18 @@ if ! grep -Fq 'config KSU_SUSFS' "$KSUN_KERNEL/Kconfig"; then
   echo "SUSFS Kconfig definitions were not integrated into KSUN" >&2
   exit 1
 fi
+if ! grep -Fq 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KSUN_KERNEL/Kconfig"; then
+  echo "SUSFS priority UID filter Kconfig is missing from KSUN" >&2
+  exit 1
+fi
+if ! grep -Fq 'case CMD_SUSFS_SET_PRIORITY_UID_FILTER:' "$KSUN_KERNEL/supercall/supercall.c"; then
+  echo "SUSFS priority UID filter command is not dispatched by KSUN" >&2
+  exit 1
+fi
+if ! grep -Fq 'susfs_parse_priority_app_strings();' "$KSUN_KERNEL/manager/pkg_observer.c"; then
+  echo "SUSFS priority UID cache is not refreshed after packages.list changes" >&2
+  exit 1
+fi
 if ! grep -Fq 'ksu_handle_sys_reboot' "$ROOT/kernel/reboot.c"; then
   echo "A05m manual reboot hook is missing" >&2
   exit 1
@@ -126,13 +138,13 @@ if ! grep -Fq 'CONFIG_KSU_MANUAL_HOOK' "$ROOT/fs/exec.c" || \
   echo "A05m manual execve hooks are missing" >&2
   exit 1
 fi
-if ! grep -Fq '#define SUSFS_VERSION "v2.3.0"' "$ROOT/include/linux/susfs.h"; then
-  echo "This build requires the A05m SUSFS v2.3.0 core" >&2
+if ! grep -Fq '#define SUSFS_VERSION "v2.4.0"' "$ROOT/include/linux/susfs.h"; then
+  echo "This build requires the A05m SUSFS v2.4.0 core" >&2
   exit 1
 fi
 if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
     "$ROOT/fs/susfs.c" "$ROOT/include/linux/susfs.h" "$ROOT/include/linux/susfs_def.h"; then
-  echo "Refusing to combine the v2.3.0 build with v2.4-only UID-filter code" >&2
+  echo "Refusing to combine SUSFS v2.4.0 with the unverified SUS_PATH UID-filter variant" >&2
   exit 1
 fi
 
@@ -156,4 +168,4 @@ echo "KernelSU-Next source pin: $KSUN_COMMIT ($KSUN_TAG ancestry)"
 echo "KernelSU-Next patch 1 SHA-256: $(sha256sum "$MANUAL_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 2 SHA-256: $(sha256sum "$SUSFS_PATCH" | awk '{print $1}')"
 echo 'Hook backend: manual syscall hooks; Kprobes and syscall-table hooks must remain disabled.'
-echo 'SUSFS: v2.3.0 NON-GKI; susfs_init() called from kernelsu_init().'
+echo 'SUSFS: v2.4.0 NON-GKI; priority UID filter enabled; SUS_PATH owner-UID behavior retained.'

@@ -2,7 +2,7 @@ diff --git a/kernel/Kconfig b/kernel/Kconfig
 index 946966dc..3c0e684c 100644
 --- a/kernel/Kconfig
 +++ b/kernel/Kconfig
-@@ -72,4 +72,58 @@ config KSU_SYSCALL_TABLE_HOOK
+@@ -72,4 +72,63 @@ config KSU_SYSCALL_TABLE_HOOK
  
  endchoice
  
@@ -55,6 +55,11 @@ index 946966dc..3c0e684c 100644
 +
 +config KSU_SUSFS_SUS_MAP
 +	bool "Hide selected file-backed memory mappings"
++	depends on KSU_SUSFS
++	default y
++
++config KSU_SUSFS_PRIORITY_UID_FILTER
++	bool "Hide selected app UIDs from priority syscalls"
 +	depends on KSU_SUSFS
 +	default y
 +
@@ -269,7 +274,7 @@ index 9c7ac7bb..2ee97b0e 100644
  
  #include "uapi/supercall.h"
  #include "supercall/internal.h"
-@@ -126,6 +129,76 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
+@@ -126,6 +129,81 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd,
  	if (magic1 != KSU_INSTALL_MAGIC1)
  		return 0;
  
@@ -325,6 +330,11 @@ index 9c7ac7bb..2ee97b0e 100644
 +			susfs_add_sus_map(arg);
 +			return 0;
 +#endif
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++		case CMD_SUSFS_SET_PRIORITY_UID_FILTER:
++			susfs_set_priority_uid_filter(arg);
++			return 0;
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
 +		case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:
 +			susfs_set_avc_log_spoofing(arg);
 +			return 0;
@@ -346,3 +356,27 @@ index 9c7ac7bb..2ee97b0e 100644
  #ifdef CONFIG_KSU_DEBUG
  	pr_info("sys_reboot: intercepted call! magic: 0x%x id: %d\n", magic1,
  		magic2);
+diff --git a/kernel/manager/pkg_observer.c b/kernel/manager/pkg_observer.c
+--- a/kernel/manager/pkg_observer.c
++++ b/kernel/manager/pkg_observer.c
+@@ -8,6 +8,9 @@
+ #include <linux/sched.h>
+ #include <linux/task_work.h>
+ #include <linux/version.h>
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#include <linux/susfs.h>
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ #include "klog.h" // IWYU pragma: keep
+ #include "ksu.h"
+ #include "throne_tracker.h"
+@@ -43,6 +46,10 @@
+ 	if (current->flags & PF_EXITING)
+ 		return;
+ 	track_throne(false);
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++	/* Refresh the cached package-to-UID mapping after packages.list changes. */
++	susfs_parse_priority_app_strings();
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ }
+ 
+ static void ksu_defer_track_throne(void)

@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   build:
-    name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.3.0
+    name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
@@ -174,7 +174,15 @@ jobs:
           grep -qx '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"
           grep -Fq 'susfs_init();' "$KSUN_DIR/kernel/core/init.c"
           grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_DIR/kernel/feature/sucompat.c"
-          grep -Fq '#define SUSFS_VERSION "v2.3.0"' include/linux/susfs.h
+          grep -Fq 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KSUN_DIR/kernel/Kconfig"
+          grep -Fq 'case CMD_SUSFS_SET_PRIORITY_UID_FILTER:' "$KSUN_DIR/kernel/supercall/supercall.c"
+          grep -Fq 'susfs_parse_priority_app_strings();' "$KSUN_DIR/kernel/manager/pkg_observer.c"
+          grep -Fq '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
+          if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
+              fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; then
+            echo 'The unverified SUS_PATH UID-filter variant must not be enabled.' >&2
+            exit 1
+          fi
           git -C "$KSUN_DIR" diff --check
 
           echo '=== Defconfig ==='
@@ -197,6 +205,7 @@ jobs:
             --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             --enable KSU_SUSFS_OPEN_REDIRECT \
             --enable KSU_SUSFS_SUS_MAP \
+            --enable KSU_SUSFS_PRIORITY_UID_FILTER \
             --enable EXT4_FS \
             --enable THREAD_INFO_IN_TASK \
             --enable KALLSYMS \
@@ -232,6 +241,7 @@ jobs:
           require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
           require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_MAP=y'
+          require_config 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y'
           require_config 'CONFIG_DEBUG_KERNEL=y'
           require_config 'CONFIG_KALLSYMS=y'
           require_config 'CONFIG_KALLSYMS_ALL=y'
@@ -290,6 +300,8 @@ jobs:
             ksu_handle_setresuid
             susfs_init
             susfs_get_non_sus_mnt_id_from_mnt
+            susfs_is_priority_uid_filtered
+            susfs_set_priority_uid_filter
           )
           for symbol in "${required_symbols[@]}"; do
             if ! grep -Eq "[[:space:]]${symbol}$" out/vmlinux.symbols; then
@@ -359,7 +371,7 @@ jobs:
             echo 'KernelSU-Next: legacy source pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, nearest upstream tag v3.4.0-legacy'
             echo 'KernelSU UAPI: version 5 (legacy manager compatibility patch)'
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
-            echo 'SUSFS: v2.3.0 NON-GKI; susfs_init() called by kernelsu_init()'
+            echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter enabled; A05m SUS_PATH owner-UID behavior retained'
             echo 'Manager signing pin: upstream Kbuild default size 0x3e6 and SHA-256 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7; APK was not independently checked'
             echo 'Manager Working status and SUSFS Supported status still require on-device verification'
             echo "Kernel source revision: $(git rev-parse HEAD)"
@@ -368,16 +380,16 @@ jobs:
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip Image build-info.txt effective-config.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.3.0
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.3.0.zip
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0.zip
             artifacts/build-info.txt
             artifacts/effective-config.txt
           if-no-files-found: error

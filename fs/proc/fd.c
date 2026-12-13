@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/sched/signal.h>
 #include <linux/errno.h>
+#include <linux/err.h>
 #include <linux/dcache.h>
 #include <linux/path.h>
 #include <linux/fdtable.h>
@@ -93,7 +94,7 @@ static int seq_show(struct seq_file *m, void *v)
 				goto orig_flow;
 			}
 			dpath = d_path(&file->f_path, pathname, PAGE_SIZE);
-			if (!dpath) {
+			if (IS_ERR_OR_NULL(dpath)) {
 				goto out_kfree;
 			}
 			if (kern_path(dpath, 0, &path)) {
