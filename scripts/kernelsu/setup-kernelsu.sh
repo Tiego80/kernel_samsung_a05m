@@ -3,24 +3,27 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 KSUN_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
-# This is the exact commit used by the legacy/manual-hook reference patches.
-# The v3.4.0-legacy tag is fetched as an ancestor so Kbuild reports the tag,
-# while the checkout remains pinned to this commit.
+# This is the tip of upstream refs/heads/legacy as audited on 2026-12-12.
+# Keep a commit pin for reproducible builds; v3.4.0-legacy is its nearest tag.
 KSUN_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
 KSUN_TAG="v3.4.0-legacy"
+KSUN_VERSION="33327" # Kbuild: 30000 + 3038 commits + legacy offset 289
 KSUN_DIR="${KSUN_DIR:-${RUNNER_TEMP:-$ROOT}/ksu_next}"
 PATCH_DIR="$ROOT/scripts/kernelsu"
 MANUAL_PATCH="$PATCH_DIR/0001-manual-sucompat-retry-uapi5.patch"
 SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration.patch"
+SELINUX_HIDE_PATCH="$PATCH_DIR/0003-selinux-hide-status-parity.patch"
 
-if [[ ! -f "$MANUAL_PATCH" || ! -f "$SUSFS_PATCH" ]]; then
+if [[ ! -f "$MANUAL_PATCH" || ! -f "$SUSFS_PATCH" || ! -f "$SELINUX_HIDE_PATCH" ]]; then
   echo "Pinned KernelSU-Next integration patches are missing from $PATCH_DIR" >&2
   exit 1
 fi
 if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       9d19de505e3c09a8ae34dd5fd8e0741ed3ba95f9a7da0e653a7357f805375c82 || \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
-      98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 ]]; then
+      98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
+      "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
+      0bbd25320a0164c5df40cab5a962ae725bd50a1410231b2f0f50b273e038fc70 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -75,7 +78,7 @@ if [[ "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" != "$KSUN_TAG" ]]; then
 fi
 
 # This directory is a disposable generated checkout. Reset only tracked files
-# to the pin before applying the two repository-owned patches. Refuse unrelated
+# to the pin before applying the three repository-owned patches. Refuse unrelated
 # untracked files rather than allowing them into the kernel build.
 echo 'Resetting KernelSU-Next checkout to the pinned commit'
 git -C "$KSUN_DIR" reset --quiet --hard "$KSUN_COMMIT"
@@ -90,6 +93,9 @@ git -C "$KSUN_DIR" apply "$MANUAL_PATCH"
 echo 'Applying SUSFS v2.4.0 integration patch'
 git -C "$KSUN_DIR" apply --check "$SUSFS_PATCH"
 git -C "$KSUN_DIR" apply "$SUSFS_PATCH"
+echo 'Applying SELinux-hide status parity patch'
+git -C "$KSUN_DIR" apply --check "$SELINUX_HIDE_PATCH"
+git -C "$KSUN_DIR" apply "$SELINUX_HIDE_PATCH"
 echo 'Checking patched KernelSU-Next source'
 git -C "$KSUN_DIR" diff --check
 
@@ -103,6 +109,23 @@ for source_file in Kconfig Kbuild core/init.c feature/sucompat.c hook/setuid_hoo
 done
 if ! grep -Fq '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"; then
   echo "KSUN UAPI must be pinned at version 5 for the selected legacy manager API" >&2
+  exit 1
+fi
+KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
+KSUN_REPORTED_VERSION="$((30000 + KSUN_GIT_COUNT + 289))"
+if [[ "$KSUN_GIT_COUNT" != "3038" || "$KSUN_REPORTED_VERSION" != "$KSUN_VERSION" ]]; then
+  echo "Unexpected KSUN version metadata: commits=$KSUN_GIT_COUNT version=$KSUN_REPORTED_VERSION" >&2
+  exit 1
+fi
+SELINUX_HIDE_SOURCE="$KSUN_KERNEL/feature/selinux_hide.c"
+if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq '!READ_ONCE(selinux_state.initialized)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'if (!rs->policyload && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'if (!rs->enforcing && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'defer the status snapshot until SELinux is live' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'if (ksu_late_loaded)' "$SELINUX_HIDE_SOURCE"; then
+  echo "KSUN SELinux-hide status snapshot parity patch is missing" >&2
   exit 1
 fi
 if ! grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_KERNEL/feature/sucompat.c"; then
@@ -178,8 +201,11 @@ if ! grep -Eq 'obj-\$\(CONFIG_KSU\).*kernelsu/' "$ROOT/drivers/Makefile"; then
   exit 1
 fi
 
-echo "KernelSU-Next source pin: $KSUN_COMMIT ($KSUN_TAG ancestry)"
+echo "KernelSU-Next source pin: $KSUN_COMMIT (legacy tip; nearest tag $KSUN_TAG)"
+echo "KernelSU-Next reported version: $KSUN_VERSION (commit count $KSUN_GIT_COUNT)"
+echo 'KernelSU-Next manager recommendation: v3.4.2, versionCode 33355, UAPI v5'
 echo "KernelSU-Next patch 1 SHA-256: $(sha256sum "$MANUAL_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 2 SHA-256: $(sha256sum "$SUSFS_PATCH" | awk '{print $1}')"
-echo 'Hook backend: manual syscall hooks; Kprobes and syscall-table hooks must remain disabled.'
+echo "KernelSU-Next patch 3 SHA-256: $(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')"
+echo 'Hook backend: manual syscall hooks; this legacy line has no separate SUSFS inline-hook Kconfig option.'
 echo 'SUSFS: v2.4.0 NON-GKI; logging support enabled with runtime default off; SELinux AVC spoofing support gated by Kconfig and exposed through a stateful proc control; priority UID filter enabled; SUS_PATH owner-UID behavior retained.'

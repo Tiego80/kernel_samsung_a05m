@@ -1,0 +1,197 @@
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 4956ea08..1bc1ca95 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -20,6 +20,19 @@
+ #include "feature/selinux_hide.h"
+ #include "compat/kernel_compat.h"
+ 
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#include "ss/services.h"
++#endif
++
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#define KSU_SELINUX_STATUS_LOCK (&selinux_state.ss->status_lock)
++#else
++#define KSU_SELINUX_STATUS_LOCK (&selinux_state.status_lock)
++#endif
++#endif
++
+ #ifndef __nocfi
+ #define __nocfi
+ #endif
+@@ -412,12 +425,17 @@ static void ksu_hook_transaction_write(void)
+ }
+ 
+ static struct page *ksu_fake_status_page __read_mostly = NULL;
++static DEFINE_MUTEX(ksu_fake_status_mutex);
+ static int (*orig_status_open)(struct inode *, struct file *) = NULL;
+ static struct file_operations *g_status_fops;
+ 
+ static struct page *ksu_get_real_status_page(void)
+ {
+ #if KSU_HAS_SELINUX_STATE
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++    if (!READ_ONCE(selinux_state.ss))
++        return NULL;
++#endif
+     return selinux_kernel_status_page(&selinux_state);
+ #else
+     return selinux_kernel_status_page();
+@@ -428,46 +446,112 @@ static int ksu_prepare_fake_status_page(void)
+ {
+     struct page *real, *fake;
+     struct selinux_kernel_status *rs, *fs;
++    int ret = 0;
+ 
++    /* second-stage, post-fs-data and status open may race one another */
++    mutex_lock(&ksu_fake_status_mutex);
+     if (READ_ONCE(ksu_fake_status_page))
+-        return 0;
++        goto out;
++
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    /* Never snapshot the early, pre-policy status-page initialization. */
++    if (!READ_ONCE(selinux_state.initialized) && !ksu_late_loaded) {
++        ret = -EAGAIN;
++        goto out;
++    }
++#endif
+ 
+     real = ksu_get_real_status_page();
+-    if (!real)
+-        return -ENOENT;
++    if (!real) {
++        ret = -ENOENT;
++        goto out;
++    }
+ 
+     fake = alloc_page(GFP_KERNEL | __GFP_ZERO);
+-    if (!fake)
+-        return -ENOMEM;
++    if (!fake) {
++        ret = -ENOMEM;
++        goto out;
++    }
+ 
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    /* Keep the status page fields in one consistent seqlock generation. */
++    mutex_lock(KSU_SELINUX_STATUS_LOCK);
++#endif
+     rs = page_address(real);
+     fs = page_address(fake);
+-    memcpy(fs, rs, sizeof(*fs));
+ 
+-    fs->enforcing = 1;
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    /* initialized is set just before the first policyload status update. */
++    if (!rs->policyload && !ksu_late_loaded) {
++        mutex_unlock(KSU_SELINUX_STATUS_LOCK);
++        __free_page(fake);
++        ret = -EAGAIN;
++        goto out;
++    }
++#endif
++
++    /* Match official KSU: do not fake a permissive built-in boot. */
++    if (!rs->enforcing && !ksu_late_loaded) {
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++        mutex_unlock(KSU_SELINUX_STATUS_LOCK);
++#endif
++        __free_page(fake);
++        ret = -EAGAIN;
++        goto out;
++    }
++
++    memcpy(fs, rs, sizeof(*fs));
++    if (ksu_late_loaded) {
++        /* A late-loaded root manager must not expose its reload/setenforce. */
++        fs->enforcing = 1;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+-    fs->sequence    = 4;
+-    fs->policyload  = 1;
++        fs->sequence   = 4;
++        fs->policyload = 1;
+ #else
+-    fs->sequence    = 0;
+-    fs->policyload  = 0;
++        fs->sequence   = 0;
++        fs->policyload = 0;
++#endif
++    }
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    mutex_unlock(KSU_SELINUX_STATUS_LOCK);
+ #endif
+ 
+     smp_store_release(&ksu_fake_status_page, fake);
+-    pr_info_ratelimited("selinux_hide: fake status ready seq=%d\n", fs->sequence);
+-    return 0;
++    pr_info_ratelimited("selinux_hide: fake status ready seq=%d policyload=%d enforcing=%d\n",
++                        fs->sequence, fs->policyload, fs->enforcing);
++out:
++    mutex_unlock(&ksu_fake_status_mutex);
++    return ret;
+ }
+ 
+ static __nocfi int ksu_status_open(struct inode *inode, struct file *filp)
+ {
++    struct page *fp;
++    int ret;
++
+     if (likely(ksu_selinux_hide_enabled && current_uid().val >= 10000)) {
+-        struct page *fp = smp_load_acquire(&ksu_fake_status_page);
++        fp = smp_load_acquire(&ksu_fake_status_page);
+         if (fp) {
+             filp->private_data = fp;
+             return 0;
+         }
+     }
+-    return orig_status_open(inode, filp);
++
++    /* Let selinuxfs create/open its real page first; then snapshot the live state. */
++    ret = orig_status_open(inode, filp);
++    if (ret)
++        return ret;
++
++    if (!smp_load_acquire(&ksu_fake_status_page))
++        ksu_prepare_fake_status_page();
++
++    if (likely(ksu_selinux_hide_enabled && current_uid().val >= 10000)) {
++        fp = smp_load_acquire(&ksu_fake_status_page);
++        if (fp)
++            filp->private_data = fp;
++    }
++
++    return 0;
+ }
+ 
+ static void ksu_hook_status_open(void)
+@@ -511,8 +595,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+ 
+ static int ksu_selinux_hide_init_thread(void *data)
+ {
+-    int tries = 0;
+-
+     set_user_nice(current, 19);
+ 
+     ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);
+@@ -527,16 +609,8 @@ static int ksu_selinux_hide_init_thread(void *data)
+     ksu_selinux_hide_add_type("msd_app");
+     ksu_selinux_hide_add_type("msd_daemon");
+ 
+-try_again:
+-    if (ksu_prepare_fake_status_page()) {
+-        if (++tries > 10)
+-            goto skip_status;
+-        msleep(1000);
+-        goto try_again;
+-    }
++    /* Install hooks now, but defer the status snapshot until SELinux is live. */
+     ksu_hook_status_open();
+-
+-skip_status:
+     ksu_hook_transaction_write();
+     ksu_hook_proc_attr_write();
+     return 0;
