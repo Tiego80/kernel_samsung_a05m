@@ -1,2 +1,5 @@
 *.c   diff=cpp
 *.h   diff=cpp
+
+# Patch files use unified-diff marker whitespace by design; check the applied source instead.
+scripts/kernelsu/*.patch whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab
