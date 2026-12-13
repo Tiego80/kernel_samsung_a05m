@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 4956ea08..fdc9336a 100644
+index 4956ea08..ed7b6b90 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,4 +1,5 @@
@@ -8,15 +8,16 @@ index 4956ea08..fdc9336a 100644
  #include <linux/mutex.h>
  #include <linux/slab.h>
  #include <linux/namei.h>
-@@ -12,6 +13,7 @@
+@@ -12,6 +13,8 @@
  #include <linux/sched.h>
  #include <linux/proc_fs.h>
  #include <linux/kthread.h>
 +#include <linux/sizes.h>
++#include <linux/ksu_selinux_hide.h>
  
  #include "policy/feature.h"
  #include "ksu.h"
-@@ -20,6 +22,20 @@
+@@ -20,6 +23,20 @@
  #include "feature/selinux_hide.h"
  #include "compat/kernel_compat.h"
  
@@ -37,7 +38,7 @@ index 4956ea08..fdc9336a 100644
  #ifndef __nocfi
  #define __nocfi
  #endif
-@@ -40,6 +56,125 @@ extern struct selinux_state selinux_state;
+@@ -40,6 +57,125 @@ extern struct selinux_state selinux_state;
  
  static bool ksu_selinux_hide_enabled __read_mostly = true;
  
@@ -163,7 +164,7 @@ index 4956ea08..fdc9336a 100644
  struct ksu_hide_buf {
      size_t len;
      char   data[];
-@@ -191,64 +326,62 @@ static bool ksu_should_hide_context(const char *str)
+@@ -191,64 +327,83 @@ static bool ksu_should_hide_context(const char *str)
      return false;
  }
  
@@ -171,11 +172,7 @@ index 4956ea08..fdc9336a 100644
 -    const char *scon;
 -    const char *tcon;
 -};
-+static int ksu_validate_context(const char *context, size_t len)
-+{
-+    if (ksu_should_hide_context(context))
-+        return -EINVAL;
- 
+-
 -static const struct ksu_dirty_rule ksu_dirty_rules[] = {
 -    { "u:r:shell:s0",         "u:r:su:s0"                   },
 -    { "u:r:adbd:s0",          "u:r:adbroot:s0"              },
@@ -184,6 +181,18 @@ index 4956ea08..fdc9336a 100644
 -    { "u:r:su:s0",            "u:r:droidspacesd:s0"         },
 -    { "u:r:system_server:s0", "u:r:droidspacesd:s0"         },
 -};
+-
+-static bool ksu_is_dirty_access_query(const char *scon, const char *tcon)
++static int ksu_validate_context(const char *context, size_t len)
+ {
+-    int i;
++    if (ksu_should_hide_context(context))
++        return -EINVAL;
+ 
+-    for (i = 0; i < ARRAY_SIZE(ksu_dirty_rules); i++) {
+-        const struct ksu_dirty_rule *r = &ksu_dirty_rules[i];
+-        if (!strcmp(scon, r->scon) && !strcmp(tcon, r->tcon))
+-            return true;
 +#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +    {
@@ -195,58 +204,71 @@ index 4956ea08..fdc9336a 100644
 +        return security_context_valid_with_policydb(&backup->policydb,
 +                                                     context, len,
 +                                                     GFP_KERNEL);
-+    }
+     }
+-    return false;
 +#else
 +    return -EAGAIN;
 +#endif
+ }
+ 
+-static void ksu_fix_access_response(void *private_data, bool deny)
++int ksu_selinux_hide_validate_context(const char *context, size_t len)
+ {
+-    struct simple_transaction_argresp *ar = private_data;
+-    unsigned int allowed, ff, auditallow, auditdeny, flags, seqno;
+-    char buf[64];
+-    int len;
++    char *context_copy;
++    int ret;
+ 
+-    if (!ar)
+-        return;
++    if (!READ_ONCE(ksu_selinux_hide_enabled) || current_uid().val < 10000)
++        return -EAGAIN;
++    if (!context || !len)
++        return -EINVAL;
+ 
+-    if (sscanf(ar->data, "%x %x %x %x %u %x",
+-               &allowed, &ff, &auditallow, &auditdeny, &seqno, &flags) != 6)
+-        return;
++    context_copy = kmemdup_nul(context, len, GFP_KERNEL);
++    if (!context_copy)
++        return -ENOMEM;
++    if (context_copy[len - 1] == '\n')
++        context_copy[--len] = '\0';
++
++    ret = ksu_validate_context(context_copy, len);
++    kfree(context_copy);
++    return ret;
 +}
  
--static bool ksu_is_dirty_access_query(const char *scon, const char *tcon)
+-    if (deny) {
+-        allowed    = 0;
+-        auditallow = 0;
+-        auditdeny  = 0xffffffff;
+-        flags      = 0;
 +static void ksu_clear_transaction_response(struct file *file)
- {
--    int i;
++{
 +    struct simple_transaction_argresp *ar = file->private_data;
- 
--    for (i = 0; i < ARRAY_SIZE(ksu_dirty_rules); i++) {
--        const struct ksu_dirty_rule *r = &ksu_dirty_rules[i];
--        if (!strcmp(scon, r->scon) && !strcmp(tcon, r->tcon))
--            return true;
++
 +    if (ar) {
 +        smp_wmb();
 +        WRITE_ONCE(ar->size, 0);
      }
--    return false;
- }
- 
--static void ksu_fix_access_response(void *private_data, bool deny)
++}
++
 +#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 +static u32 ksu_selinux_reported_policyload(void);
 +
 +static int ksu_store_access_response(struct file *file,
 +                                     const struct av_decision *avd)
- {
--    struct simple_transaction_argresp *ar = private_data;
--    unsigned int allowed, ff, auditallow, auditdeny, flags, seqno;
--    char buf[64];
++{
 +    struct simple_transaction_argresp *ar = file->private_data;
-     int len;
++    int len;
  
-     if (!ar)
--        return;
--
--    if (sscanf(ar->data, "%x %x %x %x %u %x",
--               &allowed, &ff, &auditallow, &auditdeny, &seqno, &flags) != 6)
--        return;
--
--    if (deny) {
--        allowed    = 0;
--        auditallow = 0;
--        auditdeny  = 0xffffffff;
--        flags      = 0;
--    }
--
 -    seqno = 1;
++    if (!ar)
 +        return -EINVAL;
  
 -    len = scnprintf(buf, sizeof(buf), "%x %x %x %x %u %x",
@@ -270,7 +292,7 @@ index 4956ea08..fdc9336a 100644
  
  static int ksu_patch_fops_slot(void **slot, void *new_fn)
  {
-@@ -290,51 +423,111 @@ static struct file_operations *g_sel_context_fops;
+@@ -290,51 +445,111 @@ static struct file_operations *g_sel_context_fops;
  static __nocfi ssize_t ksu_sel_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
  {
      ino_t ino;
@@ -405,7 +427,7 @@ index 4956ea08..fdc9336a 100644
      return ret;
  
  passthrough:
-@@ -412,12 +605,36 @@ static void ksu_hook_transaction_write(void)
+@@ -412,12 +627,36 @@ static void ksu_hook_transaction_write(void)
  }
  
  static struct page *ksu_fake_status_page __read_mostly = NULL;
@@ -442,7 +464,7 @@ index 4956ea08..fdc9336a 100644
      return selinux_kernel_status_page(&selinux_state);
  #else
      return selinux_kernel_status_page();
-@@ -428,46 +645,112 @@ static int ksu_prepare_fake_status_page(void)
+@@ -428,46 +667,112 @@ static int ksu_prepare_fake_status_page(void)
  {
      struct page *real, *fake;
      struct selinux_kernel_status *rs, *fs;
@@ -570,7 +592,7 @@ index 4956ea08..fdc9336a 100644
  }
  
  static void ksu_hook_status_open(void)
-@@ -511,8 +794,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+@@ -511,8 +816,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
  
  static int ksu_selinux_hide_init_thread(void *data)
  {
@@ -579,7 +601,7 @@ index 4956ea08..fdc9336a 100644
      set_user_nice(current, 19);
  
      ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);
-@@ -527,16 +808,8 @@ static int ksu_selinux_hide_init_thread(void *data)
+@@ -527,16 +830,8 @@ static int ksu_selinux_hide_init_thread(void *data)
      ksu_selinux_hide_add_type("msd_app");
      ksu_selinux_hide_add_type("msd_daemon");
  

@@ -88,6 +88,9 @@
 #include <linux/msg.h>
 #include <linux/shm.h>
 #include <linux/bpf.h>
+#ifdef CONFIG_KSU
+#include <linux/ksu_selinux_hide.h>
+#endif
 
 #include "avc.h"
 #include "objsec.h"
@@ -4640,6 +4643,28 @@ static int selinux_socket_create(int family, int type,
 	if (rc)
 		return rc;
 
+#ifdef CONFIG_KSU
+	/*
+	 * A sockcreate SID may predate the import check (for example, if the
+	 * feature was toggled).  For NETLINK_SELINUX, reject a hidden explicit
+	 * target before SOCKET__CREATE can turn it into a policy oracle.
+	 */
+	if (family == PF_NETLINK && protocol == NETLINK_SELINUX &&
+	    current_uid().val >= 10000 && tsec->sockcreate_sid) {
+		char *scontext;
+		u32 scontext_len;
+
+		rc = security_sid_to_context(&selinux_state, newsid, &scontext,
+					     &scontext_len);
+		if (rc)
+			return rc;
+		rc = ksu_selinux_hide_validate_context(scontext, scontext_len);
+		kfree(scontext);
+		if (rc && rc != -EAGAIN)
+			return rc;
+	}
+#endif
+
 	return avc_has_perm(&selinux_state,
 			    tsec->sid, newsid, secclass, SOCKET__CREATE, NULL);
 }
@@ -6584,6 +6609,20 @@ static int selinux_setprocattr(const char *name, void *value, size_t size)
 		error = -EINVAL;
 	if (error)
 		return error;
+
+#ifdef CONFIG_KSU
+	/*
+	 * Keep sockcreate context import consistent with the SELinux-hide
+	 * snapshot.  This must run after PROCESS__SETSOCKCREATE authorization
+	 * but before the live SID table accepts KSU-only labels.
+	 */
+	if (!strcmp(name, "sockcreate") && current_uid().val >= 10000 &&
+	    size && str[0] && str[0] != '\n') {
+		error = ksu_selinux_hide_validate_context(value, size);
+		if (error && error != -EAGAIN)
+			return error;
+	}
+#endif
 
 	/* Obtain a SID for the context, if one was specified. */
 	if (size && str[0] && str[0] != '\n') {
