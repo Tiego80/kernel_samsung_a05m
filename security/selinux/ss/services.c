@@ -1402,16 +1402,17 @@ static int string_to_context_struct(struct policydb *pol,
 				    struct context *ctx,
 				    u32 def_sid,
 				    bool reject_ksu_types,
-				    bool *hidden_ksu_type)
+				    bool *type_not_found)
 {
 	struct role_datum *role;
 	struct type_datum *typdatum;
 	struct user_datum *usrdatum;
+	struct hashtab *type_table = pol->p_types.table;
 	char *scontextp, *p, oldc;
 	int rc = 0;
 
-	if (hidden_ksu_type)
-		*hidden_ksu_type = false;
+	if (type_not_found)
+		*type_not_found = false;
 #ifndef CONFIG_KSU
 	(void)reject_ksu_types;
 #endif
@@ -1463,21 +1464,25 @@ static int string_to_context_struct(struct policydb *pol,
 
 #ifdef CONFIG_KSU
 	/*
-	 * Match the pre-KernelSU policy parser's unknown-type path.  Do this at
-	 * the normal type lookup point so hidden KSU labels do not get a separate
-	 * whole-context rejection/logging path before genuine invalid contexts.
+	 * Use the immutable pre-KernelSU type table for public app conversions.
+	 * Hidden labels and unrelated invalid names then share SELinux's ordinary
+	 * hashtable miss path; no input-name denylist runs before this lookup.
 	 */
-	if (reject_ksu_types &&
-	    ksu_selinux_hide_is_hidden_type(scontextp, strlen(scontextp))) {
-		if (hidden_ksu_type)
-			*hidden_ksu_type = true;
-		goto out;
+	if (reject_ksu_types) {
+		struct hashtab *pre_ksu_type_table =
+			ksu_selinux_hide_pre_ksu_type_table();
+
+		if (pre_ksu_type_table)
+			type_table = pre_ksu_type_table;
 	}
 #endif
 
-	typdatum = hashtab_search(pol->p_types.table, scontextp);
-	if (!typdatum || typdatum->attribute)
+	typdatum = hashtab_search(type_table, scontextp);
+	if (!typdatum || typdatum->attribute) {
+		if (type_not_found)
+			*type_not_found = true;
 		goto out;
+	}
 
 	ctx->type = typdatum->value;
 
@@ -1641,7 +1646,7 @@ static int security_context_to_sid_core(struct selinux_state *state,
 	char *scontext2, *str = NULL;
 	struct context context;
 	bool reject_ksu_types = false;
-	bool hidden_ksu_type = false;
+	bool type_not_found = false;
 	int rc = 0;
 
 	/* An empty security context is never valid. */
@@ -1686,21 +1691,19 @@ static int security_context_to_sid_core(struct selinux_state *state,
 		if (!str)
 			goto out;
 	}
-#ifdef CONFIG_KSU
-	/* Keep even malformed forced contexts from retaining a hidden KSU type. */
-	if (reject_ksu_types && force &&
-	    ksu_selinux_hide_reject_hidden_context(str) == -EINVAL) {
-		rc = -EINVAL;
-		goto out;
-	}
-#endif
 	read_lock(&state->ss->policy_rwlock);
 	policydb = &state->ss->policydb;
 	sidtab = state->ss->sidtab;
 	rc = string_to_context_struct(policydb, sidtab, scontext2,
 				      &context, def_sid, reject_ksu_types,
-				      &hidden_ksu_type);
-	if (rc == -EINVAL && force && !hidden_ksu_type) {
+				      &type_not_found);
+	/*
+	 * Forced contexts may retain other syntactically invalid labels as raw
+	 * strings, but an unknown type in the filtered table is still invalid.
+	 * This applies uniformly to hidden and random missing type names.
+	 */
+	if (rc == -EINVAL && force &&
+	    !(reject_ksu_types && type_not_found)) {
 		context.str = str;
 		context.len = strlen(str) + 1;
 		str = NULL;

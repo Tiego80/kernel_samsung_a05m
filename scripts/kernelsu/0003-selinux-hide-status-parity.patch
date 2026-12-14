@@ -1,5 +1,5 @@
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 4956ea08..b14bc4fa 100644
+index 4956ea0..dbf027c 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -1,4 +1,5 @@
@@ -38,7 +38,7 @@ index 4956ea08..b14bc4fa 100644
  #ifndef __nocfi
  #define __nocfi
  #endif
-@@ -40,6 +57,125 @@ extern struct selinux_state selinux_state;
+@@ -40,6 +57,138 @@ extern struct selinux_state selinux_state;
  
  static bool ksu_selinux_hide_enabled __read_mostly = true;
  
@@ -159,26 +159,38 @@ index 4956ea08..b14bc4fa 100644
 +        pr_warn("selinux_hide: could not save pre-KernelSU policy: %d\n", ret);
 +    return ret;
 +}
++
++struct hashtab *ksu_selinux_hide_pre_ksu_type_table(void)
++{
++    struct ksu_selinux_hide_policy *backup =
++        smp_load_acquire(&ksu_selinux_hide_backup);
++
++    return backup ? backup->policydb.p_types.table : NULL;
++}
++#else
++struct hashtab *ksu_selinux_hide_pre_ksu_type_table(void)
++{
++    return NULL;
++}
 +#endif
 +
  struct ksu_hide_buf {
      size_t len;
      char   data[];
-@@ -66,6 +202,13 @@ void ksu_selinux_hide_add_type(const char *name)
+@@ -66,6 +215,12 @@ void ksu_selinux_hide_add_type(const char *name)
          return;
  
      name_len = strlen(name);
 +    /*
-+     * Route ksu/ksu_file through SELinux's live type lookup, where they fail
-+     * exactly like absent policy types. A text-list rejection here would
-+     * give proc-attr probes a distinct path from genuinely invalid labels.
++     * The public parser uses the pre-KernelSU table for generic type misses.
++     * Keep these labels out of the broad SELinuxFS access-query text list.
 +     */
 +    if (ksu_selinux_hide_is_hidden_type(name, name_len))
 +        return;
      need = name_len + 3;
  
      mutex_lock(&ksu_hide_list_mutex);
-@@ -191,65 +334,144 @@ static bool ksu_should_hide_context(const char *str)
+@@ -191,64 +346,100 @@ static bool ksu_should_hide_context(const char *str)
      return false;
  }
  
@@ -201,8 +213,7 @@ index 4956ea08..b14bc4fa 100644
 -};
 +    if (!context || !type)
 +        return false;
- 
--static bool ksu_is_dirty_access_query(const char *scon, const char *tcon)
++
 +    user_end = strchr(context, ':');
 +    if (!user_end)
 +        return false;
@@ -217,7 +228,8 @@ index 4956ea08..b14bc4fa 100644
 +    return type_len == strlen(type) &&
 +           !strncmp(role_end + 1, type, type_len);
 +}
-+
+ 
+-static bool ksu_is_dirty_access_query(const char *scon, const char *tcon)
 +/*
 + * Reject only known hidden labels at the live string-to-SID boundary.
 + * Root and genuine KSU-domain callers must retain access to the active policy:
@@ -273,80 +285,38 @@ index 4956ea08..b14bc4fa 100644
 +    return 0;
 +}
 +
-+static int ksu_validate_context(const char *context, size_t len)
++static void ksu_clear_transaction_response(struct file *file)
 +{
-+    if (ksu_should_hide_context(context))
-+        return -EINVAL;
++    struct simple_transaction_argresp *ar = file->private_data;
  
 -    if (deny) {
 -        allowed    = 0;
 -        auditallow = 0;
 -        auditdeny  = 0xffffffff;
 -        flags      = 0;
-+#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
-+    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+    {
-+        struct ksu_selinux_hide_policy *backup =
-+            smp_load_acquire(&ksu_selinux_hide_backup);
-+
-+        if (!backup)
-+            return -EAGAIN;
-+        return security_context_valid_with_policydb(&backup->policydb,
-+                                                     context, len,
-+                                                     GFP_KERNEL);
-     }
-+#else
-+    return -EAGAIN;
-+#endif
-+}
-+
-+int ksu_selinux_hide_validate_context(const char *context, size_t len)
-+{
-+    char *context_copy;
-+    int ret;
-+
-+    if (!READ_ONCE(ksu_selinux_hide_enabled) || current_uid().val < 10000)
-+        return -EAGAIN;
-+    if (!context || !len)
-+        return -EINVAL;
- 
--    seqno = 1;
-+    context_copy = kmemdup_nul(context, len, GFP_KERNEL);
-+    if (!context_copy)
-+        return -ENOMEM;
-+    if (context_copy[len - 1] == '\n')
-+        context_copy[--len] = '\0';
- 
--    len = scnprintf(buf, sizeof(buf), "%x %x %x %x %u %x",
--                    allowed, 0xffffffff, auditallow, auditdeny, seqno, flags);
-+    ret = ksu_validate_context(context_copy, len);
-+    kfree(context_copy);
-+    return ret;
-+}
- 
--    if (len > 0 && len < (int)SIMPLE_TRANSACTION_LIMIT) {
--        memcpy(ar->data, buf, len);
--        ar->data[len] = '\0';
--        ar->size = len;
-+static void ksu_clear_transaction_response(struct file *file)
-+{
-+    struct simple_transaction_argresp *ar = file->private_data;
-+
 +    if (ar) {
 +        smp_wmb();
 +        WRITE_ONCE(ar->size, 0);
      }
- }
++}
  
+-    seqno = 1;
 +#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+
+ 
+-    len = scnprintf(buf, sizeof(buf), "%x %x %x %x %u %x",
+-                    allowed, 0xffffffff, auditallow, auditdeny, seqno, flags);
 +static int ksu_store_access_response(struct file *file,
 +                                     const struct av_decision *avd)
 +{
 +    struct simple_transaction_argresp *ar = file->private_data;
 +    int len;
-+
+ 
+-    if (len > 0 && len < (int)SIMPLE_TRANSACTION_LIMIT) {
+-        memcpy(ar->data, buf, len);
+-        ar->data[len] = '\0';
+-        ar->size = len;
+-    }
 +    if (!ar)
 +        return -EINVAL;
 +
@@ -359,13 +329,12 @@ index 4956ea08..b14bc4fa 100644
 +    smp_wmb();
 +    WRITE_ONCE(ar->size, len);
 +    return 0;
-+}
+ }
 +#endif
-+
+ 
  static int ksu_patch_fops_slot(void **slot, void *new_fn)
  {
-     unsigned long addr   = (unsigned long)slot;
-@@ -290,51 +512,115 @@ static struct file_operations *g_sel_context_fops;
+@@ -290,108 +481,113 @@ static struct file_operations *g_sel_context_fops;
  static __nocfi ssize_t ksu_sel_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
  {
      ino_t ino;
@@ -382,7 +351,14 @@ index 4956ea08..b14bc4fa 100644
          goto passthrough;
  
      ino = file_inode(file)->i_ino;
-     if (ino != KSU_SEL_CONTEXT_INO && ino != KSU_SEL_ACCESS_INO)
+-    if (ino != KSU_SEL_CONTEXT_INO && ino != KSU_SEL_ACCESS_INO)
++    /*
++     * Keep context writes on SELinux's ordinary parser path; do not add a
++     * KSU-specific check before the shared type-table lookup.
++     */
++    if (ino == KSU_SEL_CONTEXT_INO)
++        return orig_sel_write(file, ubuf, size, pos);
++    if (ino != KSU_SEL_ACCESS_INO)
          goto passthrough;
  
 -    len = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;
@@ -417,24 +393,10 @@ index 4956ea08..b14bc4fa 100644
      }
 +    request[size] = '\0';
  
-+    /*
-+     * Always enter SELinuxFS's transaction handler first.  It consumes the
-+     * per-open transaction even when our original-policy check rejects the
-+     * KSU-added context, exactly as stock invalid-context writes do.
-+     */
      ret = orig_sel_write(file, ubuf, size, pos);
      if (ret <= 0)
 -        return ret;
 +        goto out;
-+
-+    if (ino == KSU_SEL_CONTEXT_INO) {
-+        err = ksu_validate_context(request, size);
-+        if (err != -EAGAIN && err) {
-+            ksu_clear_transaction_response(file);
-+            ret = err;
-+        }
-+        goto out;
-+    }
 +
 +    scon = kmalloc(size + 1, GFP_KERNEL);
 +    tcon = kmalloc(size + 1, GFP_KERNEL);
@@ -504,7 +466,64 @@ index 4956ea08..b14bc4fa 100644
      return ret;
  
  passthrough:
-@@ -412,12 +698,17 @@ static void ksu_hook_transaction_write(void)
+     return orig_sel_write(file, ubuf, size, pos);
+ }
+ 
+-static ssize_t (*orig_proc_pid_attr_write)(struct file *, const char __user *, size_t, loff_t *) __read_mostly;
+-static struct file_operations *g_proc_attr_fops;
+-
+-static __nocfi ssize_t ksu_proc_pid_attr_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
+-{
+-    char kbuf[128];
+-    size_t len;
+-    const char *attr_name;
+-
+-    if (unlikely(!ksu_selinux_hide_enabled))
+-        goto passthrough;
+-    if (current_uid().val < 10000)
+-        goto passthrough;
+-
+-    attr_name = file->f_path.dentry->d_name.name;
+-    if (!attr_name || strcmp(attr_name, "current"))
+-        goto passthrough;
+-
+-    len = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;
+-    if (copy_from_user(kbuf, ubuf, len))
+-        goto passthrough;
+-    kbuf[len] = '\0';
+-
+-    if (ksu_should_hide_context(kbuf)) {
+-        pr_info_ratelimited("selinux_hide: attr/current blocked: %.40s\n", kbuf);
+-        return -EINVAL;
+-    }
+-
+-passthrough:
+-    return orig_proc_pid_attr_write(file, ubuf, size, pos);
+-}
+-
+-static void ksu_hook_proc_attr_write(void)
+-{
+-    struct file_operations *fops;
+-    int ret;
+-
+-    if (orig_proc_pid_attr_write)
+-        return;
+-
+-    fops = ksu_resolve_fops("/proc/self/attr/current");
+-    if (!fops || !fops->write)
+-        return;
+-
+-    g_proc_attr_fops = fops;
+-    orig_proc_pid_attr_write = fops->write;
+-    ret = ksu_patch_fops_slot((void **)&fops->write, ksu_proc_pid_attr_write);
+-    if (ret)
+-        pr_warn("selinux_hide: proc_attr hook failed: %d\n", ret);
+-}
+-
+ static void ksu_hook_transaction_write(void)
+ {
+     struct file_operations *fops;
+@@ -412,12 +608,17 @@ static void ksu_hook_transaction_write(void)
  }
  
  static struct page *ksu_fake_status_page __read_mostly = NULL;
@@ -522,7 +541,7 @@ index 4956ea08..b14bc4fa 100644
      return selinux_kernel_status_page(&selinux_state);
  #else
      return selinux_kernel_status_page();
-@@ -428,46 +719,102 @@ static int ksu_prepare_fake_status_page(void)
+@@ -428,46 +629,102 @@ static int ksu_prepare_fake_status_page(void)
  {
      struct page *real, *fake;
      struct selinux_kernel_status *rs, *fs;
@@ -640,7 +659,7 @@ index 4956ea08..b14bc4fa 100644
  }
  
  static void ksu_hook_status_open(void)
-@@ -511,8 +858,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+@@ -511,8 +768,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
  
  static int ksu_selinux_hide_init_thread(void *data)
  {
@@ -649,7 +668,7 @@ index 4956ea08..b14bc4fa 100644
      set_user_nice(current, 19);
  
      ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);
-@@ -527,16 +872,8 @@ static int ksu_selinux_hide_init_thread(void *data)
+@@ -527,18 +782,9 @@ static int ksu_selinux_hide_init_thread(void *data)
      ksu_selinux_hide_add_type("msd_app");
      ksu_selinux_hide_add_type("msd_daemon");
  
@@ -665,10 +684,37 @@ index 4956ea08..b14bc4fa 100644
 -
 -skip_status:
      ksu_hook_transaction_write();
-     ksu_hook_proc_attr_write();
+-    ksu_hook_proc_attr_write();
      return 0;
+ }
+ 
+@@ -548,7 +794,6 @@ void ksu_selinux_hide_handle_second_stage(void)
+         ksu_prepare_fake_status_page();
+     ksu_hook_status_open();
+     ksu_hook_transaction_write();
+-    ksu_hook_proc_attr_write();
+ }
+ 
+ void ksu_selinux_hide_handle_post_fs_data(void)
+@@ -557,7 +802,6 @@ void ksu_selinux_hide_handle_post_fs_data(void)
+         ksu_prepare_fake_status_page();
+     ksu_hook_status_open();
+     ksu_hook_transaction_write();
+-    ksu_hook_proc_attr_write();
+ }
+ 
+ void __init ksu_selinux_hide_init(void)
+@@ -581,8 +825,4 @@ void __exit ksu_selinux_hide_exit(void)
+         ksu_patch_fops_slot((void **)&g_sel_context_fops->write, orig_sel_write);
+     if (g_status_fops && orig_status_open)
+         ksu_patch_fops_slot((void **)&g_status_fops->open, orig_status_open);
+-    if (g_proc_attr_fops && orig_proc_pid_attr_write) {
+-        ksu_patch_fops_slot((void **)&g_proc_attr_fops->write, orig_proc_pid_attr_write);
+-        orig_proc_pid_attr_write = NULL;
+-    }
+ }
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
-index a1c62c0f..49d87fa8 100644
+index a1c62c0..49d87fa 100644
 --- a/kernel/feature/selinux_hide.h
 +++ b/kernel/feature/selinux_hide.h
 @@ -3,6 +3,9 @@
@@ -682,7 +728,7 @@ index a1c62c0f..49d87fa8 100644
  
  void ksu_selinux_hide_init();
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index abcdd75f..49c3260e 100644
+index abcdd75..bd2da93 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -18,6 +18,7 @@
@@ -693,20 +739,21 @@ index abcdd75f..49c3260e 100644
  #include "sepolicy.h"
  #include "ss/services.h"
  #include "linux/lsm_audit.h" // IWYU pragma: keep
-@@ -237,6 +238,11 @@ out_unlock:
+@@ -237,6 +238,12 @@ out_unlock:
  #else
  
  	db = get_policydb();
 +#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+	/* Snapshot the stock policy before in-place 4.19 rule additions. */
-+	ksu_selinux_hide_backup_policy(db);
++	/* Never add KSU labels unless the pre-rules lookup view is ready. */
++	if (ksu_selinux_hide_backup_policy(db))
++		return;
 +#endif
  	rwlock_t *lock = ksu_get_policy_rwlock();
  
  	if (!lock)
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
-index d9eddf4b..05fedfdd 100644
+index d9eddf4..05fedfd 100644
 --- a/kernel/selinux/selinux.c
 +++ b/kernel/selinux/selinux.c
 @@ -2,6 +2,7 @@
