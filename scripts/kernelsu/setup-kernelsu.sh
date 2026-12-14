@@ -23,7 +23,7 @@ if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
       98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
       "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      db33297a5ebcdc8d5545f2a897c1a3bbec70bc2ab696c1aaaeca10acf7b18637 ]]; then
+      272b223c2fb39cb5719c8ed329fc3ba89dcf1286fd29bbd289cd99a13078db63 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -93,7 +93,7 @@ git -C "$KSUN_DIR" apply "$MANUAL_PATCH"
 echo 'Applying SUSFS v2.4.0 integration patch'
 git -C "$KSUN_DIR" apply --check "$SUSFS_PATCH"
 git -C "$KSUN_DIR" apply "$SUSFS_PATCH"
-echo 'Applying SELinux-hide status parity patch'
+echo 'Applying SELinux-hide official-full status/access patch'
 git -C "$KSUN_DIR" apply --check "$SELINUX_HIDE_PATCH"
 git -C "$KSUN_DIR" apply "$SELINUX_HIDE_PATCH"
 echo 'Checking patched KernelSU-Next source'
@@ -120,11 +120,12 @@ fi
 SELINUX_HIDE_SOURCE="$KSUN_KERNEL/feature/selinux_hide.c"
 SELINUX_RULES_SOURCE="$KSUN_KERNEL/selinux/rules.c"
 if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq '!READ_ONCE(selinux_state.initialized)' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq 'if (!rs->policyload && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'if (!rs->enforcing && !ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq 'defer the status snapshot until SELinux is live' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'Present the initial SELinux epoch to app-UID probes' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'fs->sequence = 0;' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'fs->policyload = 0;' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'snapshot and normalize status on the first status open' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'if (ksu_late_loaded)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'Always enter SELinuxFS' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_context_valid_with_policydb' "$SELINUX_HIDE_SOURCE" || \
@@ -138,9 +139,10 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_compute_av_user_with_policydb' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'tclass, 1, &avd, GFP_KERNEL' "$SELINUX_HIDE_SOURCE" || \
    grep -Fq 'ksu_selinux_reported_policyload' "$SELINUX_HIDE_SOURCE" || \
+   grep -Fq 'status/access seqno split under hide' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_backup_policy(db);' "$SELINUX_RULES_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_KERNEL/selinux/selinux.c"; then
-  echo "KSUN SELinux-hide status/access/context and trusted SID-setup parity patch is missing" >&2
+  echo "KSUN SELinux-hide full status/access/context and trusted SID-setup patch is missing" >&2
   exit 1
 fi
 if ! grep -Fq 'security_context_valid_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
