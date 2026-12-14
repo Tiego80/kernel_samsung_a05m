@@ -410,7 +410,7 @@ jobs:
             echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
             echo 'Kernel: Linux 4.19.325, non-GKI'
             echo 'Defconfig: rsuntk-a05m_defconfig'
-            echo 'Status: CI build only; not boot-validated on the A05m'
+            echo 'Status: v5 DirtySepolicy residual-analysis CI build; no kernel behavior change from v4; no separate flash or Duck run for this build'
             echo 'KernelSU-Next source: legacy branch tip e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a; nearest tag v3.4.0-legacy'
             echo "KernelSU-Next reported version: v3.4.0-legacy / ${KSUN_VERSION} (3038 commits plus legacy Kbuild offset 289)"
             echo 'KernelSU UAPI: version 5 (legacy manager compatibility patch)'
@@ -418,26 +418,28 @@ jobs:
             echo 'Manager signing pin: upstream Kbuild default size 0x3e6 and SHA-256 79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7; release APK signer not independently re-verified here'
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled; this legacy Kconfig has no separate SUSFS inline-hook option'
             echo 'SELinux hide v4: built-in status/pre-KSU policy snapshots; same-FD, context/access, and seqno parity; userspace NETLINK_SELINUX sends return EINVAL; hidden KSU/KSU-file SID imports and Netlink socket SIDs return EINVAL for app-UID non-KSU callers; trusted KernelSU credential/SID setup retains the live-policy conversion path'
+            echo 'V4 device report: NyaZygisk; KSU/KSU-file Netlink errno 22, same-FD NO_BYPASS 22 then 16, context/access INVALID, sequence/policyload/access seqno 2; Duck 2.2 only DirtySepolicy WARNING; no zygisk_file errno 13'
+            echo 'SELinux hide v5 follow-up: documentation-only residual analysis; retain the legitimate policy/AVC generation; do not normalize counters or weaken enforcement; this Image is v4-equivalent, not a new behavior candidate'
             echo 'Kernel-side fix: manager only toggles the feature through UAPI v5; it cannot repair kernel SELinuxFS output on its own'
             echo 'SUSFS AVC log spoofing changes audit-label rendering only; it does not alter SELinuxFS status or access decisions'
             echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter and upstream logging enabled (runtime logging starts off); AVC log spoofing gated by CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING with root-only /proc/susfs_avc_spoof state/hit reporting; hidden module names and mount-prefix lists remain unsupported by this built-in provider; A05m SUS_PATH owner-UID behavior retained'
-            echo 'Manager Working status, SUSFS Supported status, and Duck Detector result still require on-device verification'
+            echo 'Device results above are user-reported v4 baseline; this CI run is not a new device validation and does not claim a clean Duck result'
             echo "Kernel source revision: $(git rev-parse HEAD)"
             echo "KSUN source revision: $(git -C "$KSUN_DIR" rev-parse HEAD)"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid.zip Image build-info.txt effective-config.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v5-dirtysepolicy-residual.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v5-dirtysepolicy-residual
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v4-netlink-sid.zip
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v5-dirtysepolicy-residual.zip
             artifacts/build-info.txt
             artifacts/effective-config.txt
           if-no-files-found: error
