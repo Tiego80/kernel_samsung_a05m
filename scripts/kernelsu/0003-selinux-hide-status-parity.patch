@@ -164,7 +164,7 @@ index 4956ea08..5155dc30 100644
  struct ksu_hide_buf {
      size_t len;
      char   data[];
-@@ -191,64 +327,126 @@ static bool ksu_should_hide_context(const char *str)
+@@ -191,64 +327,125 @@ static bool ksu_should_hide_context(const char *str)
      return false;
  }
  
@@ -301,7 +301,6 @@ index 4956ea08..5155dc30 100644
 -    seqno = 1;
 +#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
 +    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+static u32 ksu_selinux_reported_policyload(void);
  
 -    len = scnprintf(buf, sizeof(buf), "%x %x %x %x %u %x",
 -                    allowed, 0xffffffff, auditallow, auditdeny, seqno, flags);
@@ -333,7 +332,7 @@ index 4956ea08..5155dc30 100644
  
  static int ksu_patch_fops_slot(void **slot, void *new_fn)
  {
-@@ -290,51 +488,111 @@ static struct file_operations *g_sel_context_fops;
+@@ -290,51 +487,116 @@ static struct file_operations *g_sel_context_fops;
  static __nocfi ssize_t ksu_sel_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
  {
      ino_t ino;
@@ -446,10 +445,15 @@ index 4956ea08..5155dc30 100644
 +            if (backup) {
 +                struct av_decision avd;
 +
++                /*
++                 * Match official KernelSU/Nova: backup-policy access replies
++                 * advertise stock seqno 1. The fake status page remains a
++                 * live-status snapshot; this intentionally permits a
++                 * status/access seqno split under hide.
++                 */
 +                err = security_compute_av_user_with_policydb(
 +                    &backup->policydb, scon, strlen(scon), tcon,
-+                    strlen(tcon), tclass,
-+                    ksu_selinux_reported_policyload(), &avd, GFP_KERNEL);
++                    strlen(tcon), tclass, 1, &avd, GFP_KERNEL);
 +                if (!err)
 +                    err = ksu_store_access_response(file, &avd);
 +                if (err) {
@@ -468,7 +472,7 @@ index 4956ea08..5155dc30 100644
      return ret;
  
  passthrough:
-@@ -412,12 +670,36 @@ static void ksu_hook_transaction_write(void)
+@@ -412,12 +674,17 @@ static void ksu_hook_transaction_write(void)
  }
  
  static struct page *ksu_fake_status_page __read_mostly = NULL;
@@ -476,25 +480,6 @@ index 4956ea08..5155dc30 100644
  static int (*orig_status_open)(struct inode *, struct file *) = NULL;
  static struct file_operations *g_status_fops;
  
-+#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
-+    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-+static u32 ksu_selinux_reported_policyload(void)
-+{
-+    struct page *page = smp_load_acquire(&ksu_fake_status_page);
-+    struct selinux_kernel_status *status;
-+
-+    if (page) {
-+        status = page_address(page);
-+        if (status)
-+            return READ_ONCE(status->policyload);
-+    }
-+
-+    if (READ_ONCE(selinux_state.ss))
-+        return READ_ONCE(selinux_state.ss->latest_granting);
-+    return 1;
-+}
-+#endif
-+
  static struct page *ksu_get_real_status_page(void)
  {
  #if KSU_HAS_SELINUX_STATE
@@ -505,7 +490,7 @@ index 4956ea08..5155dc30 100644
      return selinux_kernel_status_page(&selinux_state);
  #else
      return selinux_kernel_status_page();
-@@ -428,46 +710,112 @@ static int ksu_prepare_fake_status_page(void)
+@@ -428,46 +695,112 @@ static int ksu_prepare_fake_status_page(void)
  {
      struct page *real, *fake;
      struct selinux_kernel_status *rs, *fs;
@@ -633,7 +618,7 @@ index 4956ea08..5155dc30 100644
  }
  
  static void ksu_hook_status_open(void)
-@@ -511,8 +859,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+@@ -511,8 +844,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
  
  static int ksu_selinux_hide_init_thread(void *data)
  {
@@ -642,7 +627,7 @@ index 4956ea08..5155dc30 100644
      set_user_nice(current, 19);
  
      ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);
-@@ -527,16 +873,8 @@ static int ksu_selinux_hide_init_thread(void *data)
+@@ -527,16 +858,8 @@ static int ksu_selinux_hide_init_thread(void *data)
      ksu_selinux_hide_add_type("msd_app");
      ksu_selinux_hide_add_type("msd_daemon");
  

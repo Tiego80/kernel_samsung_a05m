@@ -23,7 +23,7 @@ if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
       98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
       "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      ee5c2bbac5dfb07ce0fc09e6392e8a9b31d30b11cdc9d28e56d4cda279947473 ]]; then
+      db33297a5ebcdc8d5545f2a897c1a3bbec70bc2ab696c1aaaeca10acf7b18637 ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -136,8 +136,8 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_FILE);' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_compute_av_user_with_policydb' "$SELINUX_HIDE_SOURCE" || \
-   ! grep -Fq 'ksu_selinux_reported_policyload' "$SELINUX_HIDE_SOURCE" || \
-   grep -Fq 'seqno = 1;' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'tclass, 1, &avd, GFP_KERNEL' "$SELINUX_HIDE_SOURCE" || \
+   grep -Fq 'ksu_selinux_reported_policyload' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_backup_policy(db);' "$SELINUX_RULES_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_KERNEL/selinux/selinux.c"; then
   echo "KSUN SELinux-hide status/access/context and trusted SID-setup parity patch is missing" >&2
