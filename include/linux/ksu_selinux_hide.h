@@ -5,9 +5,13 @@
 #include <linux/types.h>
 
 /*
- * Reject a hidden KSU label on app-UID imports into the live SID table.
- * Returns -EAGAIN outside that filter or when SELinux hide is disabled.
+ * Live string-to-SID conversions call these at the type-token lookup point.
+ * Hidden KSU types are treated like missing policy types for app callers.
  */
+bool ksu_selinux_hide_should_filter_current(void);
+bool ksu_selinux_hide_is_hidden_type(const char *type, size_t type_len);
+
+/* Reject a hidden KSU label when checking an already materialized SID. */
 int ksu_selinux_hide_reject_hidden_context(const char *context);
 
 /* Trusted KernelSU setup/cache path; still validates against the live policy. */

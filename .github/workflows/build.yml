@@ -194,13 +194,19 @@ jobs:
           grep -Fq 'snapshot and normalize status on the first status open' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_validate_context' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_reject_hidden_context' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_should_filter_current' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_is_hidden_type' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_is_hidden_type(name, name_len)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_context_has_type(context, KERNEL_SU_DOMAIN)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_context_has_type(context, KERNEL_SU_FILE)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'is_ksu_domain()' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_FILE);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_DIR/kernel/selinux/selinux.c"
-          grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext2)' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_should_filter_current()' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_is_hidden_type(scontextp, strlen(scontextp))' security/selinux/ss/services.c
+          grep -Fq 'hidden_ksu_type' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context(str)' security/selinux/ss/services.c
           grep -Fq 'ksu_selinux_hide_trusted_context_to_secid' security/selinux/ss/services.c
           grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext)' security/selinux/hooks.c
           grep -Fq 'selinux_hide_validate_netlink_sid(newsid, "socket_create")' security/selinux/hooks.c
@@ -338,6 +344,8 @@ jobs:
             ksu_handle_setresuid
             ksu_selinux_hide_validate_context
             ksu_selinux_hide_reject_hidden_context
+            ksu_selinux_hide_should_filter_current
+            ksu_selinux_hide_is_hidden_type
             ksu_selinux_hide_trusted_context_to_secid
             susfs_init
             susfs_get_non_sus_mnt_id_from_mnt
@@ -414,7 +422,7 @@ jobs:
             echo 'Device: Samsung Galaxy A05m (SM-A055), MT6768 / Helio G85'
             echo 'Kernel: Linux 4.19.325, non-GKI'
             echo 'Defconfig: rsuntk-a05m_defconfig'
-            echo 'Status: v6 official-full SELinux-hide status/access experiment; no device flash or Duck validation yet'
+            echo 'Status: v7 SELinux-hide timing candidate; no v7 device flash or Duck validation yet'
             echo 'KernelSU-Next source: legacy branch tip e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a; nearest tag v3.4.0-legacy'
             echo "KernelSU-Next reported version: v3.4.0-legacy / ${KSUN_VERSION} (3038 commits plus legacy Kbuild offset 289)"
             echo 'KernelSU UAPI: version 5 (legacy manager compatibility patch)'
@@ -423,29 +431,30 @@ jobs:
             echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled; this legacy Kconfig has no separate SUSFS inline-hook option'
             echo 'SELinux hide v4: built-in status/pre-KSU policy snapshots; same-FD, context/access, and seqno parity; userspace NETLINK_SELINUX sends return EINVAL; hidden KSU/KSU-file SID imports and Netlink socket SIDs return EINVAL for app-UID non-KSU callers; trusted KernelSU credential/SID setup retains the live-policy conversion path'
             echo 'V4 device report: NyaZygisk; KSU/KSU-file Netlink errno 22, same-FD NO_BYPASS 22 then 16, context/access INVALID, sequence/policyload/access seqno 2; Duck 2.2 only DirtySepolicy WARNING; no zygisk_file errno 13'
-            echo 'SELinux hide v6 official-full 4.19 adaptation: app-UID status readers under hide receive the immutable fake initial epoch sequence=0/policyload=0; access replies use the pre-KSU backup policy and avd.seqno=1; only the fake page is normalized (live status, latest_granting, AVC reset, and enforcement are unchanged)'
+            echo 'SELinux hide v7 timing candidate: preserves v6 status 0/0 and backup-policy access seqno 1; hidden ksu/ksu_file are rejected at the normal SELinux type lookup as missing types, and are omitted from the proc-attr text denylist so setprocattr follows the same path as invalid types; SELinuxFS transaction handler still consumes each write before rejection; trusted KSU setup uses the live-policy conversion'
             echo 'V5 device result: seqno-split verdict at status 2/2 vs access 1; DirtySepolicy WARNING remained; Netlink ksu=22, same-FD, and INVALID context/access remained OK'
             echo 'Official KernelSU v3.3.2 reference Hide-ON device shape (user-reported): Enforcing, status 0/0, access seqno 1 (Info, no split), with KSU context/Netlink materialization hidden'
+            echo 'V6 user-reported device result: Hide OFF KSU context materialized; Hide ON status 0/0/access 1 with seqno Info/no split, Netlink KSU unrecognized, and KSU context INVALID; residual Duck DANGER was Enforcing with KSU context timing anomaly'
             echo 'Kernel-side fix: manager only toggles the feature through UAPI v5; it cannot repair kernel SELinuxFS output on its own'
             echo 'SUSFS AVC log spoofing changes audit-label rendering only; it does not alter SELinuxFS status or access decisions'
             echo 'SUSFS: v2.4.0 NON-GKI; susfs_init() called by kernelsu_init(); priority UID filter and upstream logging enabled (runtime logging starts off); AVC log spoofing gated by CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING with root-only /proc/susfs_avc_spoof state/hit reporting; hidden module names and mount-prefix lists remain unsupported by this built-in provider; A05m SUS_PATH owner-UID behavior retained'
-            echo 'Device results above are user-reported v4/v5 and official-reference results; this CI run is not device validation and makes no claim about the v6 Duck verdict'
+            echo 'Device results above are user-reported v4/v5/v6 and official-reference results; this CI run is not device validation and makes no claim about the v7 Duck verdict'
             echo "Kernel source revision: $(git rev-parse HEAD)"
             echo "KSUN source revision: $(git -C "$KSUN_DIR" rev-parse HEAD)"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
             sha256sum artifacts/Image
           } > artifacts/build-info.txt
-          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v6-official-full.zip Image build-info.txt effective-config.txt)
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v7-timing.zip Image build-info.txt effective-config.txt)
           ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
 
       - name: Upload kernel artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v6-official-full
+          name: samsung-a05m-linux-4.19-ksun-legacy-susfs-v2.4.0-selinux-hide-v7-timing
           path: |
             out/arch/arm64/boot/Image
-            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v6-official-full.zip
+            artifacts/kernel-samsung-a05m-ksun-legacy-susfs-v2.4.0-selinux-hide-v7-timing.zip
             artifacts/build-info.txt
             artifacts/effective-config.txt
           if-no-files-found: error

@@ -23,7 +23,7 @@ if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
       "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
       98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
       "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      272b223c2fb39cb5719c8ed329fc3ba89dcf1286fd29bbd289cd99a13078db63 ]]; then
+      0952202478d7675106e37cfe17a336cfba9141ad1e725541e3d63538b63b76db ]]; then
   echo "KernelSU-Next integration patch checksum mismatch" >&2
   exit 1
 fi
@@ -131,6 +131,9 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'security_context_valid_with_policydb' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_validate_context' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_selinux_hide_reject_hidden_context' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_should_filter_current' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_is_hidden_type' "$SELINUX_HIDE_SOURCE" || \
+   ! grep -Fq 'ksu_selinux_hide_is_hidden_type(name, name_len)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_context_has_type(context, KERNEL_SU_DOMAIN)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'ksu_context_has_type(context, KERNEL_SU_FILE)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'is_ksu_domain()' "$SELINUX_HIDE_SOURCE" || \
@@ -147,7 +150,10 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
 fi
 if ! grep -Fq 'security_context_valid_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
    ! grep -Fq 'security_compute_av_user_with_policydb' "$ROOT/security/selinux/ss/services.c" || \
-   ! grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext2)' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'ksu_selinux_hide_should_filter_current()' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'ksu_selinux_hide_is_hidden_type(scontextp, strlen(scontextp))' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'hidden_ksu_type' "$ROOT/security/selinux/ss/services.c" || \
+   ! grep -Fq 'ksu_selinux_hide_reject_hidden_context(str)' "$ROOT/security/selinux/ss/services.c" || \
    ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid' "$ROOT/security/selinux/ss/services.c" || \
    ! grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext)' "$ROOT/security/selinux/hooks.c" || \
    ! grep -Fq 'selinux_hide_validate_netlink_sid(newsid, "socket_create")' "$ROOT/security/selinux/hooks.c" || \

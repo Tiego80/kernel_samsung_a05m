@@ -1400,13 +1400,21 @@ static int string_to_context_struct(struct policydb *pol,
 				    struct sidtab *sidtabp,
 				    char *scontext,
 				    struct context *ctx,
-				    u32 def_sid)
+				    u32 def_sid,
+				    bool reject_ksu_types,
+				    bool *hidden_ksu_type)
 {
 	struct role_datum *role;
 	struct type_datum *typdatum;
 	struct user_datum *usrdatum;
 	char *scontextp, *p, oldc;
 	int rc = 0;
+
+	if (hidden_ksu_type)
+		*hidden_ksu_type = false;
+#ifndef CONFIG_KSU
+	(void)reject_ksu_types;
+#endif
 
 	context_init(ctx);
 
@@ -1452,6 +1460,20 @@ static int string_to_context_struct(struct policydb *pol,
 		p++;
 	oldc = *p;
 	*p++ = 0;
+
+#ifdef CONFIG_KSU
+	/*
+	 * Match the pre-KernelSU policy parser's unknown-type path.  Do this at
+	 * the normal type lookup point so hidden KSU labels do not get a separate
+	 * whole-context rejection/logging path before genuine invalid contexts.
+	 */
+	if (reject_ksu_types &&
+	    ksu_selinux_hide_is_hidden_type(scontextp, strlen(scontextp))) {
+		if (hidden_ksu_type)
+			*hidden_ksu_type = true;
+		goto out;
+	}
+#endif
 
 	typdatum = hashtab_search(pol->p_types.table, scontextp);
 	if (!typdatum || typdatum->attribute)
@@ -1534,7 +1556,7 @@ static int security_context_to_struct_with_policydb(struct policydb *policydb,
 
 	/* A NULL SID table is safe with SECSID_NULL: no MLS default lookup occurs. */
 	rc = string_to_context_struct(policydb, NULL, scontext2, context,
-				      SECSID_NULL);
+				      SECSID_NULL, false, NULL);
 	kfree(scontext2);
 	return rc;
 }
@@ -1618,6 +1640,8 @@ static int security_context_to_sid_core(struct selinux_state *state,
 	struct sidtab *sidtab;
 	char *scontext2, *str = NULL;
 	struct context context;
+	bool reject_ksu_types = false;
+	bool hidden_ksu_type = false;
 	int rc = 0;
 
 	/* An empty security context is never valid. */
@@ -1644,25 +1668,11 @@ static int security_context_to_sid_core(struct selinux_state *state,
 
 #ifdef CONFIG_KSU
 	/*
-	 * KernelSU adds ksu/ksu_file to the live policy so it can label its
-	 * real credentials. Reject only hidden labels in app-originated SID
-	 * imports; root/current-KSU and explicit KernelSU setup callers retain
-	 * the live conversion needed to label genuine KSU credentials.
+	 * Apply the hide gate only to public conversions through the live policy.
+	 * Trusted KernelSU setup/cache conversions retain the unfiltered path.
 	 */
-	if (state == &selinux_state && !ksu_internal) {
-		rc = ksu_selinux_hide_reject_hidden_context(scontext2);
-		if (rc && rc != -EAGAIN) {
-			if (rc == -EINVAL)
-				pr_info_ratelimited("selinux_hide: blocked hidden "
-						    "context-to-SID uid=%u sid=%u "
-						    "comm=%s pid=%d\n",
-						    current_uid().val, current_sid(),
-						    current->comm,
-						    task_pid_nr(current));
-			goto out;
-		}
-		rc = 0;
-	}
+	reject_ksu_types = state == &selinux_state && !ksu_internal &&
+			   ksu_selinux_hide_should_filter_current();
 #else
 	(void)ksu_internal;
 #endif
@@ -1676,12 +1686,21 @@ static int security_context_to_sid_core(struct selinux_state *state,
 		if (!str)
 			goto out;
 	}
+#ifdef CONFIG_KSU
+	/* Keep even malformed forced contexts from retaining a hidden KSU type. */
+	if (reject_ksu_types && force &&
+	    ksu_selinux_hide_reject_hidden_context(str) == -EINVAL) {
+		rc = -EINVAL;
+		goto out;
+	}
+#endif
 	read_lock(&state->ss->policy_rwlock);
 	policydb = &state->ss->policydb;
 	sidtab = state->ss->sidtab;
 	rc = string_to_context_struct(policydb, sidtab, scontext2,
-				      &context, def_sid);
-	if (rc == -EINVAL && force) {
+				      &context, def_sid, reject_ksu_types,
+				      &hidden_ksu_type);
+	if (rc == -EINVAL && force && !hidden_ksu_type) {
 		context.str = str;
 		context.len = strlen(str) + 1;
 		str = NULL;
@@ -2145,7 +2164,7 @@ static int convert_context(struct context *oldc, struct context *newc, void *p,
 			return -ENOMEM;
 
 		rc = string_to_context_struct(args->newp, NULL, s,
-					      newc, SECSID_NULL);
+					      newc, SECSID_NULL, false, NULL);
 		if (rc == -EINVAL) {
 			/*
 			 * Retain string representation for later mapping.
