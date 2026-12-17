@@ -8,13 +8,18 @@ on:
         required: false
         default: false
         type: boolean
+      vanilla_cam_test:
+        description: Build the vanilla no-KSU/no-SUSFS camera A/B test Image instead of the production KSUN image
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -493,7 +498,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -860,6 +865,361 @@ jobs:
             out/vmlinux.undefined
             ${{ runner.temp }}/kernel-toolchains/clang-version.txt
             ${{ runner.temp }}/ksu-official-setup.log
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+  build_vanilla:
+    if: ${{ inputs.vanilla_cam_test }}
+    name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Checkout pre-root kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: b0430b033bb6504fdc0b9c20a56da1b946b8f706
+
+      - name: Cache pinned toolchains
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kernel-toolchains
+          key: ${{ runner.os }}-a05m-clang-r383902-gcc-14.2-v1
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex gcc g++ git make perl python3 zip unzip xz-utils \
+            libelf-dev libssl-dev libncurses-dev device-tree-compiler libfdt-dev rsync
+
+      - name: Download pinned toolchains
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TOOLCHAIN_ROOT="$RUNNER_TEMP/kernel-toolchains"
+          echo "TOOLCHAIN_ROOT=$TOOLCHAIN_ROOT" >> "$GITHUB_ENV"
+          CLANG_ROOT="$TOOLCHAIN_ROOT/clang"
+          GCC_ROOT="$TOOLCHAIN_ROOT/gcc"
+          mkdir -p "$CLANG_ROOT" "$GCC_ROOT"
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/clang-r383902.tar.gz' \
+              -o "$TOOLCHAIN_ROOT/clang-r383902.tar.gz"
+            tar -xzf "$TOOLCHAIN_ROOT/clang-r383902.tar.gz" -C "$CLANG_ROOT"
+          fi
+
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz' \
+              -o "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz"
+            tar -xf "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz" -C "$GCC_ROOT"
+          fi
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            echo "clang-r383902 archive did not contain an executable bin/clang" >&2
+            find "$CLANG_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            echo "Arm GNU toolchain archive did not contain aarch64-none-linux-gnu-gcc" >&2
+            find "$GCC_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
+
+          CLANG_BIN="$(dirname "$clang_path")"
+          GCC_BIN="$(dirname "$gcc_path")"
+          test -x "$CLANG_BIN/ld.lld"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-as"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-elfedit"
+          "$CLANG_BIN/clang" --version | tee "$TOOLCHAIN_ROOT/clang-version.txt"
+          "$CLANG_BIN/ld.lld" --version
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+          if ! "$CLANG_BIN/clang" --version | head -n 1 | grep -Eqi '11\.0\.1|r383902'; then
+            echo 'Expected the pinned Android clang r383902 / clang 11.0.1 toolchain.' >&2
+            exit 1
+          fi
+          {
+            echo "CLANG_BIN=$CLANG_BIN"
+            echo "GCC_BIN=$GCC_BIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Configure and build vanilla Image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p out
+          : > out/configure.log
+
+          report_command_failure() {
+            local status="$1"
+            local line="$2"
+            local command="$3"
+            local pipeline_statuses="$4"
+            trap - ERR
+            {
+              printf 'Command failed at line %s (exit %s; pipeline statuses: %s): %s\n' \
+                "$line" "$status" "$pipeline_statuses" "$command"
+              if [[ -s out/build.log ]]; then
+                echo '=== Build errors and failures ==='
+                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 40 || true
+                echo '=== Build log tail ==='
+                tail -n 30 out/build.log
+              elif [[ -s out/configure.log ]]; then
+                echo '=== Configure errors and failures ==='
+                grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 40 || true
+                echo '=== Configure log tail ==='
+                tail -n 40 out/configure.log
+              fi
+            } > out/failure-summary.txt
+            cat out/failure-summary.txt >&2
+            exit "$status"
+          }
+          trap 'report_command_failure "$?" "$LINENO" "$BASH_COMMAND" "${PIPESTATUS[*]}"' ERR
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KCFLAGS=-w
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
+          export CC="$CLANG_BIN/clang"
+          export LD="$CLANG_BIN/ld.lld"
+          export AR="$CLANG_BIN/llvm-ar"
+          export NM="$CLANG_BIN/llvm-nm"
+          export OBJCOPY="$CLANG_BIN/llvm-objcopy"
+          export OBJDUMP="$CLANG_BIN/llvm-objdump"
+          export STRIP="$CLANG_BIN/llvm-strip"
+          export READELF="$CLANG_BIN/llvm-readelf"
+          export PATH="$CLANG_BIN:$GCC_BIN:$PATH"
+
+          echo '=== Toolchain ==='
+          "$CLANG_BIN/clang" --version | head -n 1
+          "$CLANG_BIN/ld.lld" --version | head -n 1
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+
+          fail_build() {
+            local message="$1"
+            printf '%s\n' "$message" | tee out/failure-summary.txt >&2
+            exit 1
+          }
+
+          echo '=== Pre-root source pin ==='
+          VANILLA_SOURCE_SHA='b0430b033bb6504fdc0b9c20a56da1b946b8f706'
+          if [[ "$(git rev-parse HEAD)" != "$VANILLA_SOURCE_SHA" ]]; then
+            fail_build "Vanilla source checkout is not the pinned pre-root base: $(git rev-parse HEAD)"
+          fi
+          echo "Pinned pre-root source: $VANILLA_SOURCE_SHA"
+
+          echo '=== Structural root-integration absence ==='
+          for root_path in \
+              fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h \
+              include/linux/ksu_selinux_hide.h scripts/kernelsu scripts/kernelsu-official \
+              drivers/kernelsu; do
+            if [[ -e "$root_path" ]]; then
+              fail_build "Root integration path present in vanilla source: $root_path"
+            fi
+          done
+          if git grep -qE 'CONFIG_KSU|CONFIG_KPM' -- arch/arm64/configs/; then
+            fail_build 'Root Kconfig symbols present in vanilla defconfigs.'
+          fi
+          if git grep -qE 'CONFIG_KSU|ksu_selinux|susfs' -- security/; then
+            fail_build 'Root hooks present in vanilla security/ sources.'
+          fi
+          DORMANT_HOOK_FILES="$({ git grep -l 'CONFIG_KSU' || true; } | wc -l | tr -d ' ')"
+          echo "Dormant ifdef CONFIG_KSU hook files in pre-root base source (compiled out): $DORMANT_HOOK_FILES"
+
+          echo '=== Defconfig (rsuntk-a05m_defconfig plus production non-root overrides only) ==='
+          make O=out rsuntk-a05m_defconfig 2>&1 | tee -a out/configure.log
+          ./scripts/config --file out/.config \
+            --enable MODULES \
+            --disable KPROBES \
+            --disable KRETPROBES \
+            --enable EXT4_FS \
+            --enable THREAD_INFO_IN_TASK \
+            --enable KALLSYMS \
+            --enable KALLSYMS_ALL \
+            --enable DEBUG_KERNEL \
+            --disable LLVM_POLLY \
+            --disable SND_SOC_MT6357_ACCDET \
+            --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a out/configure.log
+          make O=out olddefconfig 2>&1 | tee -a out/configure.log
+
+          if grep -Eq '^CONFIG_KSU|^CONFIG_KPM' out/.config; then
+            fail_build 'Root configuration symbols present in vanilla .config.'
+          fi
+
+          require_config() {
+            if ! grep -qx -- "$1" out/.config; then
+              fail_build "Required config missing: $1"
+            fi
+          }
+          require_config 'CONFIG_MODULES=y'
+          require_config '# CONFIG_KPROBES is not set'
+          require_config 'CONFIG_DEBUG_KERNEL=y'
+          require_config 'CONFIG_KALLSYMS=y'
+          require_config 'CONFIG_KALLSYMS_ALL=y'
+          require_config 'CONFIG_EXT4_FS=y'
+          require_config 'CONFIG_THREAD_INFO_IN_TASK=y'
+          require_config '# CONFIG_LLVM_POLLY is not set'
+          require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
+          require_config '# CONFIG_SND_SOC_MT6359_ACCDET is not set'
+          require_config 'CONFIG_MTK_COMBO_BT=y'
+          require_config 'CONFIG_MTK_COMBO_WIFI=y'
+          require_config 'CONFIG_MTK_COMBO=y'
+          require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
+          require_config 'CONFIG_WLAN=y'
+
+          echo '=== Effective configuration ==='
+          {
+            echo '# Vanilla A05m effective configuration (camera/flashlight A/B test)'
+            echo '# CONFIG_KSU* and CONFIG_KPM: absent (grep returned no match)'
+            grep -E '^(CONFIG_MODULES=|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_DEBUG_KERNEL=|CONFIG_WLAN=|CONFIG_MTK_COMBO=|CONFIG_MTK_COMBO_WIFI=|CONFIG_MTK_COMBO_BT=|CONFIG_MTK_COMBO_CHIP_CONSYS_6768=|# CONFIG_KPROBES is not set|# CONFIG_LLVM_POLLY is not set)' out/.config
+          } | tee out/effective-config-snippet.txt
+
+          echo '=== Build Image ==='
+          make O=out -j"$(nproc)" Image 2>&1 | tee out/build.log
+
+          require_nonempty_file() {
+            if [[ ! -s "$1" ]]; then
+              local message="Expected build output missing or empty: $1"
+              echo "$message" | tee out/failure-summary.txt >&2
+              exit 1
+            fi
+            echo "Verified output: $1"
+          }
+          require_nonempty_file out/arch/arm64/boot/Image
+          require_nonempty_file out/vmlinux
+
+          echo '=== Root symbol absence verification ==='
+          "$CLANG_BIN/llvm-nm" out/vmlinux > out/vmlinux.symbols
+          forbidden_symbols=(
+            kernelsu_init
+            ksu_handle_input_handle_event
+            ksu_handle_execve_ksud
+            ksu_handle_execve_sucompat_manual
+            ksu_handle_faccessat
+            ksu_handle_stat
+            ksu_handle_sys_read
+            ksu_handle_sys_reboot
+            ksu_handle_setresuid
+            ksu_selinux_hide_pre_ksu_type_table
+            ksu_selinux_hide_reject_hidden_context
+            ksu_selinux_hide_should_filter_current
+            ksu_selinux_hide_is_hidden_type
+            ksu_selinux_hide_trusted_context_to_secid
+            susfs_init
+            susfs_get_non_sus_mnt_id_from_mnt
+            susfs_enable_log
+            susfs_get_enabled_features
+            susfs_set_avc_log_spoofing
+            susfs_avc_log_spoof_hit
+            susfs_is_priority_uid_filtered
+            susfs_set_priority_uid_filter
+          )
+          for symbol in "${forbidden_symbols[@]}"; do
+            if grep -Eq "[[:space:]]${symbol}$" out/vmlinux.symbols; then
+              message="Root symbol linked into vanilla vmlinux: $symbol"
+              echo "$message" | tee out/failure-summary.txt >&2
+              echo "::error title=Kernel symbol verification::$message"
+              exit 1
+            fi
+          done
+          if grep -E '[[:space:]](kernelsu|ksu_|susfs_|sukisu_)' out/vmlinux.symbols; then
+            message='Root-related symbol namespace present in vanilla vmlinux.'
+            echo "$message" | tee out/failure-summary.txt >&2
+            echo "::error title=Kernel symbol verification::$message"
+            exit 1
+          fi
+          echo 'Verified: no KernelSU/SUSFS/KPM symbols are linked into the vanilla vmlinux.'
+
+      - name: Report build failure details
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          summary="$RUNNER_TEMP/kernel-build-failure-summary.txt"
+          mkdir -p out
+          if [[ -s out/failure-summary.txt ]]; then
+            cp out/failure-summary.txt "$summary"
+          elif [[ -s out/build.log ]]; then
+            grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 40 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 150 out/build.log > "$summary"
+            fi
+          elif [[ -s out/configure.log ]]; then
+            grep -nE 'error:|fatal error:|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 40 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 150 out/configure.log > "$summary"
+            fi
+          else
+            echo 'The configure/build step failed before logs were initialized.' > "$summary"
+          fi
+          cp "$summary" out/failure-summary.txt
+          {
+            echo '## Vanilla kernel build failure summary'
+            echo
+            echo '```text'
+            cat "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package vanilla build outputs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p artifacts
+          cp -v out/arch/arm64/boot/Image artifacts/Image
+          cp -v out/effective-config-snippet.txt artifacts/effective-config.txt
+          DORMANT_HOOK_FILES="$({ git grep -l 'CONFIG_KSU' || true; } | wc -l | tr -d ' ')"
+          {
+            echo 'Device: Samsung Galaxy A05m (SM-A055F), MT6768 / Helio G85'
+            echo 'Kernel: Linux 4.19.325, non-GKI'
+            echo 'Defconfig: rsuntk-a05m_defconfig'
+            echo 'Variant: VANILLA camera/flashlight A/B test with zero root integration'
+            echo 'Excluded: KernelSU, KernelSU-Next, SukiSU, FinaSU, KPM, SUSFS, SELinux-hide patches, and susfs build scripts'
+            echo 'Root config check: CONFIG_KSU* and CONFIG_KPM absent from .config'
+            echo 'Root symbol check: no kernelsu/ksu_/susfs_/sukisu_ symbols linked into vmlinux'
+            echo "Dormant ifdef CONFIG_KSU hook files in pre-root base source (compiled out): ${DORMANT_HOOK_FILES}"
+            echo 'Kernel source revision: b0430b033bb6504fdc0b9c20a56da1b946b8f706 (pre-root base; rooted production tip 45007d618438eac725e7ddddddc15f2f5676de3d not used)'
+            echo "Checked-out revision: $(git rev-parse HEAD)"
+            echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
+            echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
+            sha256sum artifacts/Image
+          } > artifacts/build-info.txt
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-vanilla-no-ksu-no-susfs.zip Image build-info.txt effective-config.txt)
+          ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
+
+      - name: Upload vanilla kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-linux-4.19-VANILLA-no-ksu-no-susfs
+          path: |
+            out/arch/arm64/boot/Image
+            artifacts/kernel-samsung-a05m-vanilla-no-ksu-no-susfs.zip
+            artifacts/build-info.txt
+            artifacts/effective-config.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload vanilla failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-vanilla-build-failure-diagnostics
+          path: |
+            out/.config
+            out/configure.log
+            out/build.log
+            out/failure-summary.txt
+            out/vmlinux.symbols
+            ${{ runner.temp }}/kernel-toolchains/clang-version.txt
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
