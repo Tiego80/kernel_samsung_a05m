@@ -1574,6 +1574,14 @@ jobs:
                 grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/build.log" | tail -n 40 || true
                 echo '=== Build log tail ==='
                 tail -n 30 "$OUT/build.log"
+                echo '=== UCLAMP / sched diagnostics ==='
+                grep -E '^(# )?CONFIG_UCLAMP|^CONFIG_SCHED_TUNE|^CONFIG_CPU_FREQ|^# CONFIG_CPU_FREQ' "$OUT/.config" || true
+                echo '--- OSS sched.h around uclamp_se_set ---'
+                grep -n -B8 -A18 'uclamp_se_set' "$OSS_ROOT/kernel/sched/sched.h" | head -n 90 || true
+                echo '--- uclamp_se_set definitions across the OSS tree ---'
+                grep -rn --include='*.c' --include='*.h' 'uclamp_se_set(struct uclamp_se' "$OSS_ROOT" | head -n 20 || true
+                echo '--- OSS UCLAMP/SCHED_TUNE Kconfig ---'
+                grep -rn -A7 -E 'config (UCLAMP_TASK|UCLAMP_TASK_GROUP|SCHED_TUNE)([[:space:]]|$)' "$OSS_ROOT/init/Kconfig" "$OSS_ROOT/kernel/sched/Kconfig" 2>/dev/null | head -n 50 || true
               elif [[ -s "$OUT/configure.log" ]]; then
                 echo '=== Configure errors and failures ==='
                 grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/configure.log" | tail -n 40 || true
@@ -1710,6 +1718,10 @@ jobs:
             --enable KALLSYMS_ALL \
             --enable DEBUG_KERNEL \
             --enable MTK_COMBO_BT \
+            --enable CPU_FREQ_GOV_SCHEDUTIL \
+            --enable UCLAMP_TASK \
+            --enable UCLAMP_TASK_GROUP \
+            --enable SCHED_TUNE \
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
             --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a "$OUT/configure.log"
@@ -1783,6 +1795,10 @@ jobs:
           require_config 'CONFIG_MTK_COMBO=y'
           require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
           require_config 'CONFIG_WLAN=y'
+          require_config 'CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y'
+          require_config 'CONFIG_UCLAMP_TASK=y'
+          require_config 'CONFIG_UCLAMP_TASK_GROUP=y'
+          require_config 'CONFIG_SCHED_TUNE=y'
 
           if (( ${#require_notes[@]} > 0 )); then
             {
@@ -1821,7 +1837,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=)' "$OUT/.config" \
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
           echo '=== Build Image ==='
