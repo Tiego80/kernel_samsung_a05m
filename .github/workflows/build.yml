@@ -1510,7 +1510,7 @@ jobs:
           } >> "$report"
           echo "Delta patch exit=$patch_status rejects=$rej_count"
           echo "::notice title=OSS CxF4 delta::patch exit $patch_status, rejected files $rej_count"
-          if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" > out/fixups.log 2>&1; then
+          if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" "$GITHUB_WORKSPACE/scripts/oss-cxf4/kernel-delta.patch" > out/fixups.log 2>&1; then
             fixup_rc=0
           else
             fixup_rc=$?
@@ -2060,12 +2060,20 @@ jobs:
             } > "$report"
           fi
           if [[ -s "$GITHUB_WORKSPACE/out/failure-summary.txt" ]]; then
+            fs="$GITHUB_WORKSPACE/out/failure-summary.txt"
+            fs_lines="$(wc -l < "$fs")"
             {
               echo
               echo '## Failure summary'
               echo
               echo '```text'
-              tail -n 150 "$GITHUB_WORKSPACE/out/failure-summary.txt"
+              if (( fs_lines > 480 )); then
+                head -n 170 "$fs"
+                echo '... [middle of failure summary omitted] ...'
+                tail -n 300 "$fs"
+              else
+                cat "$fs"
+              fi
               echo '```'
             } >> "$report"
           fi

@@ -205,46 +205,72 @@ def fix_input(root):
     verify_input('\n'.join(lines))
     print('drivers/input/input.c: input manual hook wired')
 
-def fix_fdinfo_label(root):
-    """The delta's `orig_flow:` label can end up immediately before Samsung's
-    `u32 mask = mark->mask & IN_ALL_EVENTS;` declaration in inotify_fdinfo.
+def fix_label_declarations(root, delta_patch=None):
+    """A delta-added goto label can end up directly before a declaration from
+    the Samsung tree (e.g. orig_flow: + #endif + comment + `u32 mask = ...`).
     A declaration directly after a label is illegal before C23, so clang rejects
-    it with 'expected expression'. Append an empty statement to the label."""
-    path = root + '/fs/notify/fdinfo.c'
-    if not os.path.exists(path):
-        print('fs/notify/fdinfo.c: not present, skipping label fix')
-        return
-    lines = load(path)
-    changed = False
-    i = 0
-    while i < len(lines):
-        if lines[i].strip() == 'orig_flow:':
-            j = i + 1
-            while j < len(lines) and lines[j].strip().startswith('#endif'):
-                j += 1
-            if j < len(lines):
-                nxt = lines[j]
-                if re.match(r'^\s*(u32|u16|u8|s32|s16|int|long|bool|char|const|unsigned|struct|dev_t|ino_t)\b[^;=]*=', nxt):
+    it with 'expected expression'. Append an empty statement to such labels.
+    Scans every .c file the delta touches; idempotent (fixed labels no longer
+    match the label pattern)."""
+    files = []
+    if delta_patch and os.path.exists(delta_patch):
+        with open(delta_patch, errors='surrogateescape') as fh:
+            for line in fh:
+                if line.startswith('+++ b/') and line.strip().endswith('.c'):
+                    files.append(line[6:].strip())
+    if not files:
+        files = ['fs/notify/fdinfo.c']
+    label_re = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*:$')
+    decl_re = re.compile(
+        r'^\s*(u32|u16|u8|s32|s16|int|long|bool|char|const|unsigned|struct|'
+        r'union|enum|dev_t|ino_t|size_t|ssize_t|loff_t)\b[^;()]*=')
+    fixed = 0
+    scanned = 0
+    for rel in files:
+        path = root + '/' + rel
+        if not os.path.exists(path):
+            continue
+        scanned += 1
+        lines = load(path)
+        changed = False
+        i = 0
+        while i < len(lines):
+            if label_re.match(lines[i].strip()):
+                j = i + 1
+                while j < len(lines):
+                    s = lines[j].strip()
+                    if s.startswith('#endif') or s == '':
+                        j += 1
+                        continue
+                    if s.startswith('/*'):
+                        while j < len(lines) and '*/' not in lines[j]:
+                            j += 1
+                        j += 1
+                        continue
+                    break
+                if j < len(lines) and decl_re.match(lines[j]):
                     lines[i] = lines[i] + ' ;'
                     changed = True
-                    print('fs/notify/fdinfo.c: orig_flow label now carries an empty statement before the following declaration')
-            i = max(j, i)
-        i += 1
-    if changed:
-        save(path, lines)
-    else:
-        print('fs/notify/fdinfo.c: orig_flow label needs no fix')
+                    fixed += 1
+                    print(f'{rel}: label `{lines[i].strip().rsplit(" ;", 1)[0]}` now carries an empty statement before the following declaration')
+                i = max(j, i)
+            i += 1
+        if changed:
+            save(path, lines)
+    if fixed == 0:
+        print(f'label/declaration scan: no label precedes a declaration ({scanned} delta .c files scanned)')
 
 
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root>')
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch]')
     root = sys.argv[1]
+    delta_patch = sys.argv[2] if len(sys.argv) == 3 else None
     fix_exec(root)
     fix_open(root)
     fix_read_write(root)
     fix_input(root)
-    fix_fdinfo_label(root)
+    fix_label_declarations(root, delta_patch)
     print('hook fixups complete')
 
 if __name__ == '__main__':
