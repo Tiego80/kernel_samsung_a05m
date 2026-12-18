@@ -1582,6 +1582,11 @@ jobs:
                 grep -rn --include='*.c' --include='*.h' 'uclamp_se_set(struct uclamp_se' "$OSS_ROOT" | head -n 20 || true
                 echo '--- OSS UCLAMP/SCHED_TUNE Kconfig ---'
                 grep -rn -A7 -E 'config (UCLAMP_TASK|UCLAMP_TASK_GROUP|SCHED_TUNE)([[:space:]]|$)' "$OSS_ROOT/init/Kconfig" "$OSS_ROOT/kernel/sched/Kconfig" 2>/dev/null | head -n 50 || true
+                echo '--- OSS Makefile toolchain assignments ---'
+                grep -n -E '^(CC|LD|AR|HOSTCC)[[:space:]]*[:?+]?=' "$OSS_ROOT/Makefile" | head -n 12 || true
+                grep -rn -m1 'constant-logical-operand' "$OSS_ROOT/Makefile" "$OSS_ROOT/scripts" 2>/dev/null | head -n 3 || true
+                echo '--- build_kernel.sh toolchain lines (Samsung expected toolchain) ---'
+                grep -n -i -E 'clang|gcc|LLVM|CC=' "$OSS_ROOT/build_kernel.sh" 2>/dev/null | head -n 25 || true
               elif [[ -s "$OUT/configure.log" ]]; then
                 echo '=== Configure errors and failures ==='
                 grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/configure.log" | tail -n 40 || true
@@ -1598,7 +1603,7 @@ jobs:
 
           export ARCH=arm64
           export SUBARCH=arm64
-          export KCFLAGS=-w
+          export KCFLAGS="-w -std=gnu89 -Wno-int-conversion"
           export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
           export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
@@ -1842,6 +1847,14 @@ jobs:
 
           echo '=== Build Image ==='
           make O="$OUT" -j"$(nproc)" \
+            CC="$CLANG_BIN/clang" \
+            LD="$CLANG_BIN/ld.lld" \
+            AR="$CLANG_BIN/llvm-ar" \
+            NM="$CLANG_BIN/llvm-nm" \
+            OBJCOPY="$CLANG_BIN/llvm-objcopy" \
+            OBJDUMP="$CLANG_BIN/llvm-objdump" \
+            STRIP="$CLANG_BIN/llvm-strip" \
+            READELF="$CLANG_BIN/llvm-readelf" \
             KSU_NEXT_MANAGER_SIZE=0x3e6 \
             KSU_NEXT_MANAGER_HASH=79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7 \
             Image 2>&1 | tee "$OUT/build.log"
