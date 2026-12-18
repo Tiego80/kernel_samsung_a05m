@@ -1510,24 +1510,22 @@ jobs:
           } >> "$report"
           echo "Delta patch exit=$patch_status rejects=$rej_count"
           echo "::notice title=OSS CxF4 delta::patch exit $patch_status, rejected files $rej_count"
-          if (( rej_count > 0 )); then
-            if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" > out/fixups.log 2>&1; then
-              fixup_rc=0
-            else
-              fixup_rc=$?
-            fi
-            {
-              echo
-              echo '## Manual-hook fixups'
-              echo
-              echo '```text'
-              cat out/fixups.log
-              echo '```'
-            } >> "$report"
-            echo "Hook fixups exit=$fixup_rc"
-            if (( fixup_rc != 0 )); then
-              exit "$fixup_rc"
-            fi
+          if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" > out/fixups.log 2>&1; then
+            fixup_rc=0
+          else
+            fixup_rc=$?
+          fi
+          {
+            echo
+            echo '## Tree fixups'
+            echo
+            echo '```text'
+            cat out/fixups.log
+            echo '```'
+          } >> "$report"
+          echo "Fixups exit=$fixup_rc"
+          if (( fixup_rc != 0 )); then
+            exit "$fixup_rc"
           fi
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
@@ -1605,6 +1603,10 @@ jobs:
                 grep -n -i -E 'clang|gcc|LLVM|CC=' "$OSS_ROOT/build_kernel.sh" 2>/dev/null | head -n 25 || true
                 echo '--- disk usage at failure ---'
                 df -h "$GITHUB_WORKSPACE" /tmp || true
+                echo '--- fs/notify/fdinfo.c lines 85-200 (post-delta) ---'
+                sed -n '85,200p' "$OSS_ROOT/fs/notify/fdinfo.c" || true
+                echo '--- fdinfo labels and mask markers ---'
+                grep -n 'orig_flow\|u32 mask\|IN_ALL_EVENTS\|out_path_put\|out_kfree' "$OSS_ROOT/fs/notify/fdinfo.c" || true
               elif [[ -s "$OUT/configure.log" ]]; then
                 echo '=== Configure errors and failures ==='
                 grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/configure.log" | tail -n 40 || true

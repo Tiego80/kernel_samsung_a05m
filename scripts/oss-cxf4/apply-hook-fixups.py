@@ -10,6 +10,8 @@ Run it right after kernel-delta.patch has been applied to $OSS_ROOT.
 
 Exit codes: 0 success (applied or already present); 1 anchor/marker failure.
 """
+import os
+import re
 import sys
 
 BLOCKS = {
@@ -101,6 +103,9 @@ def verify_input(text):
 
 def fix_exec(root):
     path = root + '/fs/exec.c'
+    if not os.path.exists(path):
+        print('fs/exec.c: not present, skipping')
+        return
     text = '\n'.join(load(path))
     if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
         print('fs/exec.c: manual hooks already present, skipping')
@@ -133,6 +138,9 @@ def fix_exec(root):
 
 def fix_open(root):
     path = root + '/fs/open.c'
+    if not os.path.exists(path):
+        print('fs/open.c: not present, skipping')
+        return
     text = '\n'.join(load(path))
     if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
         print('fs/open.c: faccessat hook already present, skipping')
@@ -151,6 +159,9 @@ def fix_open(root):
 
 def fix_read_write(root):
     path = root + '/fs/read_write.c'
+    if not os.path.exists(path):
+        print('fs/read_write.c: not present, skipping')
+        return
     text = '\n'.join(load(path))
     if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
         print('fs/read_write.c: sys_read hook already present, skipping')
@@ -169,6 +180,9 @@ def fix_read_write(root):
 
 def fix_input(root):
     path = root + '/drivers/input/input.c'
+    if not os.path.exists(path):
+        print('drivers/input/input.c: not present, skipping')
+        return
     text = '\n'.join(load(path))
     if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
         print('drivers/input/input.c: input hook already present, skipping')
@@ -191,6 +205,37 @@ def fix_input(root):
     verify_input('\n'.join(lines))
     print('drivers/input/input.c: input manual hook wired')
 
+def fix_fdinfo_label(root):
+    """The delta's `orig_flow:` label can end up immediately before Samsung's
+    `u32 mask = mark->mask & IN_ALL_EVENTS;` declaration in inotify_fdinfo.
+    A declaration directly after a label is illegal before C23, so clang rejects
+    it with 'expected expression'. Append an empty statement to the label."""
+    path = root + '/fs/notify/fdinfo.c'
+    if not os.path.exists(path):
+        print('fs/notify/fdinfo.c: not present, skipping label fix')
+        return
+    lines = load(path)
+    changed = False
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == 'orig_flow:':
+            j = i + 1
+            while j < len(lines) and lines[j].strip().startswith('#endif'):
+                j += 1
+            if j < len(lines):
+                nxt = lines[j]
+                if re.match(r'^\s*(u32|u16|u8|s32|s16|int|long|bool|char|const|unsigned|struct|dev_t|ino_t)\b[^;=]*=', nxt):
+                    lines[i] = lines[i] + ' ;'
+                    changed = True
+                    print('fs/notify/fdinfo.c: orig_flow label now carries an empty statement before the following declaration')
+            i = max(j, i)
+        i += 1
+    if changed:
+        save(path, lines)
+    else:
+        print('fs/notify/fdinfo.c: orig_flow label needs no fix')
+
+
 def main():
     if len(sys.argv) != 2:
         raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root>')
@@ -199,6 +244,7 @@ def main():
     fix_open(root)
     fix_read_write(root)
     fix_input(root)
+    fix_fdinfo_label(root)
     print('hook fixups complete')
 
 if __name__ == '__main__':
