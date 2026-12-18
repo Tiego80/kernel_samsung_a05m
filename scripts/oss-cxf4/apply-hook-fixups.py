@@ -261,6 +261,104 @@ def fix_label_declarations(root, delta_patch=None):
         print(f'label/declaration scan: no label precedes a declaration ({scanned} delta .c files scanned)')
 
 
+def fix_inotify_header(root):
+    """Production's fdinfo spoof code calls inotify_mark_user_mask(), a static
+    inline defined in production's fs/notify/inotify/inotify.h that the OSS
+    tree does not have. Insert the byte-exact production block after INOTIFY_E."""
+    path = root + '/fs/notify/inotify/inotify.h'
+    if not os.path.exists(path):
+        print('fs/notify/inotify/inotify.h: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'inotify_mark_user_mask' in text:
+        print('fs/notify/inotify/inotify.h: inotify_mark_user_mask already present')
+        return
+    anchor = '''static inline struct inotify_event_info *INOTIFY_E(struct fsnotify_event *fse)
+{
+	return container_of(fse, struct inotify_event_info, fse);
+}'''
+    block = """
+
+/*
+ * INOTIFY_USER_FLAGS represents all of the mask bits that we expose to
+ * userspace.  There is at least one bit (FS_EVENT_ON_CHILD) which is
+ * used only internally to the kernel.
+ */
+#define INOTIFY_USER_MASK (IN_ALL_EVENTS | IN_ONESHOT | IN_EXCL_UNLINK)
+
+static inline __u32 inotify_mark_user_mask(struct fsnotify_mark *fsn_mark)
+{
+	return fsn_mark->mask & INOTIFY_USER_MASK;
+}"""
+    if anchor not in text:
+        print('fs/notify/inotify/inotify.h: ANCHOR NOT FOUND (INOTIFY_E)')
+        raise SystemExit('fixup failed: INOTIFY_E anchor missing in fs/notify/inotify/inotify.h')
+    text = text.replace(anchor, anchor + block, 1)
+    save(path, text.split('\n'))
+    print('fs/notify/inotify/inotify.h: inotify_mark_user_mask production block added')
+
+
+def fix_path_umount(root):
+    """KSU's kernel_umount feature calls path_umount(), which production's
+    fs/namespace.c carries under #ifdef CONFIG_KSU but the OSS tree lacks
+    (the delta only transported the prototype in fs/internal.h). Insert the
+    byte-exact production block before the stable umount comment."""
+    path = root + '/fs/namespace.c'
+    if not os.path.exists(path):
+        print('fs/namespace.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if '\nint path_umount(struct path *path, int flags)\n{' in text:
+        print('fs/namespace.c: path_umount already present')
+        return
+    anchor = """/*
+ * Now umount can handle mount points as well as block devices.
+ * This is important for filesystems which use unnamed block devices.
+ *
+ * We now support a flag for forced unmount like the other 'big iron'
+ * unixes. Our API is identical to OSF/1 to avoid making a mess of AMD
+ */"""
+    block = """
+#ifdef CONFIG_KSU
+static int can_umount(const struct path *path, int flags)
+{
+	struct mount *mnt = real_mount(path->mnt);
+	if (flags & ~(MNT_FORCE | MNT_DETACH | MNT_EXPIRE | UMOUNT_NOFOLLOW))
+		return -EINVAL;
+	if (!may_mount())
+		return -EPERM;
+	if (path->dentry != path->mnt->mnt_root)
+		return -EINVAL;
+	if (!check_mnt(mnt))
+		return -EINVAL;
+	if (mnt->mnt.mnt_flags & MNT_LOCKED) /* Check optimistically */
+		return -EINVAL;
+	if (flags & MNT_FORCE && !capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	return 0;
+}
+int path_umount(struct path *path, int flags)
+{
+	struct mount *mnt = real_mount(path->mnt);
+	int ret;
+	ret = can_umount(path, flags);
+	if (!ret)
+		ret = do_umount(mnt, flags);
+	/* we mustn't call path_put() as that would clear mnt_expiry_mark */
+	dput(path->dentry);
+	mntput_no_expire(mnt);
+	return ret;
+}
+#endif
+"""
+    if anchor not in text:
+        print('fs/namespace.c: ANCHOR NOT FOUND (umount comment)')
+        raise SystemExit('fixup failed: umount comment anchor missing in fs/namespace.c')
+    text = text.replace(anchor, block + '\n' + anchor, 1)
+    save(path, text.split('\n'))
+    print('fs/namespace.c: path_umount + can_umount production block added')
+
+
 def main():
     if len(sys.argv) not in (2, 3):
         raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch]')
@@ -271,6 +369,8 @@ def main():
     fix_read_write(root)
     fix_input(root)
     fix_label_declarations(root, delta_patch)
+    fix_inotify_header(root)
+    fix_path_umount(root)
     print('hook fixups complete')
 
 if __name__ == '__main__':
