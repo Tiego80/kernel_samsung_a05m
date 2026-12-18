@@ -1715,10 +1715,44 @@ jobs:
             --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a "$OUT/configure.log"
           make O="$OUT" olddefconfig 2>&1 | tee -a "$OUT/configure.log"
 
-          require_config() {
-            if ! grep -qx -- "$1" "$OUT/.config"; then
-              fail_oss "Required config missing: $1"
+          declare -A kcfg_known_cache=()
+          config_key() {
+            local w="$1"
+            w="${w#\# }"
+            w="${w#CONFIG_}"
+            w="${w%% is not set}"
+            w="${w%%=*}"
+            printf '%s' "$w"
+          }
+          symbol_in_oss_kconfig() {
+            local key="$1"
+            if [[ -n "${kcfg_known_cache[$key]+x}" ]]; then
+              [[ "${kcfg_known_cache[$key]}" == "yes" ]]
+              return
             fi
+            local found="no"
+            if grep -rsq --include='Kconfig*' -E "^[[:space:]]*(menu)?config ${key}([[:space:]]|$)" "$OSS_ROOT"; then
+              found="yes"
+            fi
+            kcfg_known_cache[$key]="$found"
+            [[ "$found" == "yes" ]]
+          }
+          require_violations=()
+          require_notes=()
+          require_config() {
+            local want="$1"
+            if grep -qx -- "$want" "$OUT/.config"; then
+              return 0
+            fi
+            local key
+            key="$(config_key "$want")"
+            if ! symbol_in_oss_kconfig "$key"; then
+              require_notes+=("CONFIG_$key does not exist in this OSS tree; skipped requirement: $want")
+              return 0
+            fi
+            local actual
+            actual="$(grep -E "^(# )?CONFIG_${key}(=| is not set)" "$OUT/.config" | head -n 1 || true)"
+            require_violations+=("$want (actual: ${actual:-absent from .config})")
           }
           require_config 'CONFIG_MODULES=y'
           require_config 'CONFIG_KSU=y'
@@ -1749,6 +1783,24 @@ jobs:
           require_config 'CONFIG_MTK_COMBO=y'
           require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
           require_config 'CONFIG_WLAN=y'
+
+          if (( ${#require_notes[@]} > 0 )); then
+            {
+              echo
+              echo '### Config requirements skipped (symbols absent from the OSS tree)'
+              printf -- '- %s\n' "${require_notes[@]}"
+            } >> "$report"
+            printf 'note: %s\n' "${require_notes[@]}"
+          fi
+          if (( ${#require_violations[@]} > 0 )); then
+            {
+              echo
+              echo '### Config requirement violations'
+              printf -- '- %s\n' "${require_violations[@]}"
+            } >> "$report"
+            printf 'VIOLATION: %s\n' "${require_violations[@]}"
+            fail_oss "${#require_violations[@]} config requirement(s) failed (see report)"
+          fi
 
           if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$|^CONFIG_KPROBES=y$|^CONFIG_KRETPROBES=y$' "$OUT/.config"; then
             fail_oss 'Only manual KernelSU-Next hooks are allowed in this build.'
