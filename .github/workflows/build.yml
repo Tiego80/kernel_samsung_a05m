@@ -1385,6 +1385,7 @@ jobs:
           echo "OSS_TARBALL_SHA256=$tarball_sha" >> "$GITHUB_ENV"
           echo "OSS_TARBALL_SIZE=$tarball_size" >> "$GITHUB_ENV"
           echo "Kernel root: $OSS_ROOT"
+          chmod -R u+w "$OSS_ROOT"
 
           version_block="$(grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) =' "$OSS_ROOT/Makefile" | tr '\n' ' ')"
           echo "OSS kernel version: $version_block"
@@ -1450,12 +1451,21 @@ jobs:
             if (( rej_count > 0 )); then
               echo '- Rejected paths:'
               find "$OSS_ROOT" -name '*.rej' | sort | while IFS= read -r r; do echo "  - \`${r#"$OSS_ROOT"/}\`"; done
+              echo
+              echo '### Rejected hunks (.rej contents)'
+              find "$OSS_ROOT" -name '*.rej' | sort | while IFS= read -r r; do
+                echo
+                echo "#### \`${r#"$OSS_ROOT"/}\`"
+                echo '```diff'
+                head -n 110 "$r"
+                echo '```'
+              done
             fi
             echo
             echo '<details><summary>patch output (tail)</summary>'
             echo
             echo '```text'
-            tail -n 100 out/delta-apply.log
+            tail -n 60 out/delta-apply.log
             echo '```'
             echo
             echo '</details>'
@@ -1916,7 +1926,15 @@ jobs:
             echo '---'
             echo "Full run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } >> "$report"
-          head -c 60000 "$report" > "$report.trim" && mv "$report.trim" "$report"
+          report_size="$(stat -c%s "$report")"
+          if (( report_size > 60000 )); then
+            {
+              head -c 45000 "$report"
+              echo
+              echo '... [report middle truncated to fit the comment size limit] ...'
+              tail -c 14000 "$report"
+            } > "$report.trim" && mv "$report.trim" "$report"
+          fi
 
           pr_number="$(gh pr list --head "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
           if [[ -z "$pr_number" || "$pr_number" == "null" ]]; then
