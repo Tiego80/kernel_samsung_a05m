@@ -1460,6 +1460,32 @@ jobs:
                 head -n 110 "$r"
                 echo '```'
               done
+              echo
+              echo '### OSS tree excerpts around hook anchors'
+              find "$OSS_ROOT" -name '*.rej' | sort | while IFS= read -r r; do
+                rel="${r%.rej}"
+                rel="${rel#"$OSS_ROOT"/}"
+                echo
+                echo "#### \`$rel\`"
+                echo '```c'
+                case "$rel" in
+                  drivers/input/input.c)
+                    grep -n -B8 -A26 'static void input_handle_event\|void input_event(' "$OSS_ROOT/$rel" | head -n 110 ;;
+                  fs/devpts/inode.c)
+                    grep -n -B10 -A22 'devpts_get_priv' "$OSS_ROOT/$rel" | head -n 60 ;;
+                  fs/exec.c)
+                    grep -n -B8 -A30 'do_execveat_common\|void set_dumpable\|SYSCALL_DEFINE3(execve,\|SYSCALL_DEFINE5(execveat,\|COMPAT_SYSCALL_DEFINE3(execve\|COMPAT_SYSCALL_DEFINE5(execveat' "$OSS_ROOT/$rel" | head -n 240 ;;
+                  fs/open.c)
+                    grep -n -B10 -A34 'long do_faccessat' "$OSS_ROOT/$rel" | head -n 90 ;;
+                  fs/read_write.c)
+                    grep -n -B8 -A26 'ssize_t vfs_read(\|SYSCALL_DEFINE3(read,' "$OSS_ROOT/$rel" | head -n 100 ;;
+                  fs/stat.c)
+                    grep -n -B10 -A30 'int vfs_statx(' "$OSS_ROOT/$rel" | head -n 80 ;;
+                  *)
+                    grep -n -B6 -A20 'CONFIG_KSU' "$OSS_ROOT/$rel" | head -n 60 || echo '(no CONFIG_KSU markers found)' ;;
+                esac
+                echo '```'
+              done
             fi
             echo
             echo '<details><summary>patch output (tail)</summary>'
