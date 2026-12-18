@@ -2042,10 +2042,10 @@ jobs:
               echo '### Connectivity defconfig diff: production rsuntk-a05m_defconfig (G85-JDM, Wi-Fi/BT OK) vs OSS stock'
               echo '```text'
               conn_pat='COMBO|CONSYS|WMT|WIFI|WLAN|BTIF|CONFIG_BT(=|_| )|BLUETOOTH|HCIUART|FM_CHIP|MTK_FM|MTK_GPS|CONNECTIVITY|STP'
-              grep -E "$conn_pat" "$OSS_ROOT/arch/arm64/configs/$OSS_DEFCONFIG" | sed 's/^/OSS: /' > out/conn-defconfig-oss.txt || true
+              grep -E "$conn_pat" "$OSS_ROOT/arch/arm64/configs/$OSS_DEFCONFIG" | sed 's/^/OSS: /' > "$OUT/conn-defconfig-oss.txt" || true
               if [[ -f "$GITHUB_WORKSPACE/g85-ref/arch/arm64/configs/rsuntk-a05m_defconfig" ]]; then
-                grep -E "$conn_pat" "$GITHUB_WORKSPACE/g85-ref/arch/arm64/configs/rsuntk-a05m_defconfig" | sed 's/^/G85: /' > out/conn-defconfig-g85.txt || true
-                diff -u out/conn-defconfig-g85.txt out/conn-defconfig-oss.txt || true
+                grep -E "$conn_pat" "$GITHUB_WORKSPACE/g85-ref/arch/arm64/configs/rsuntk-a05m_defconfig" | sed 's/^/G85: /' > "$OUT/conn-defconfig-g85.txt" || true
+                diff -u "$OUT/conn-defconfig-g85.txt" "$OUT/conn-defconfig-oss.txt" || true
               else
                 echo 'g85-ref checkout missing rsuntk-a05m_defconfig'
               fi
@@ -2054,9 +2054,9 @@ jobs:
               echo '### Connectivity tree diff vs G85-JDM (drivers/misc/mediatek/connectivity)'
               echo '```text'
               if [[ -d "$OSS_ROOT/drivers/misc/mediatek/connectivity" && -d "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" ]]; then
-                diff -rq "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" "$OSS_ROOT/drivers/misc/mediatek/connectivity" > out/conn-tree.diff 2>&1 || true
-                echo "differing/missing entries: $(wc -l < out/conn-tree.diff)"
-                head -n 120 out/conn-tree.diff
+                diff -rq "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" "$OSS_ROOT/drivers/misc/mediatek/connectivity" > "$OUT/conn-tree.diff" 2>&1 || true
+                echo "differing/missing entries: $(wc -l < "$OUT/conn-tree.diff" 2>/dev/null || echo 0)"
+                head -n 120 "$OUT/conn-tree.diff" || true
               else
                 echo "OSS connectivity dir: $([[ -d "$OSS_ROOT/drivers/misc/mediatek/connectivity" ]] && echo present || echo MISSING); g85-ref connectivity dir: $([[ -d "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" ]] && echo present || echo MISSING)"
               fi
