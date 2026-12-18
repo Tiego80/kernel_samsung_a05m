@@ -1593,6 +1593,79 @@ jobs:
             echo '```'
           } >> "$report"
 
+      - name: Port G85-JDM connectivity drivers for Wi-Fi/BT
+        if: env.OSS_WIFI_BT_FIX == 'true'
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          fail_port() {
+            local message="$1"
+            {
+              echo
+              echo '## FAILURE'
+              echo
+              echo '```text'
+              echo "$message"
+              echo '```'
+            } >> "$report"
+            printf '%s\n' "$message" | tee out/failure-summary.txt >&2
+            echo "::error title=G85 connectivity port::$message"
+            exit 1
+          }
+
+          REF="$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity"
+          DST="$OSS_ROOT/drivers/misc/mediatek/connectivity"
+          [[ -d "$REF" ]] || fail_port "g85-ref connectivity tree missing at $REF"
+          [[ -d "$DST" ]] || fail_port "OSS connectivity tree missing at $DST"
+
+          ported=()
+          for d in bt wlan fmradio gps connfem common/common_main common/common_detect common/debug_utility common/test; do
+            if [[ -d "$REF/$d" && ! -d "$DST/$d" ]]; then
+              mkdir -p "$(dirname "$DST/$d")"
+              cp -a "$REF/$d" "$DST/$d"
+              ported+=("$d/")
+            fi
+          done
+          for f in README.md common/Makefile common/NOTICE common/README; do
+            if [[ -f "$REF/$f" && ! -f "$DST/$f" ]]; then
+              mkdir -p "$(dirname "$DST/$f")"
+              cp -a "$REF/$f" "$DST/$f"
+              ported+=("$f")
+            fi
+          done
+          for f in Makefile Kconfig common/wmt_build_in_adapter.c; do
+            if ! cmp -s "$REF/$f" "$DST/$f"; then
+              cp -a "$REF/$f" "$DST/$f"
+              ported+=("$f (replaced with G85 version)")
+            fi
+          done
+          chmod -R u+w "$DST"
+          if (( ${#ported[@]} == 0 )); then
+            fail_port "Nothing to port: G85 connectivity tree looks identical to the OSS tree (unexpected)."
+          fi
+
+          ported_list="$(printf '%s, ' "${ported[@]}")"
+          echo "G85 connectivity ported: $ported_list"
+          echo "G85 connectivity port: $ported_list" >> out/oss-source-info.txt
+          {
+            echo
+            echo '## G85-JDM connectivity driver port (Wi-Fi/BT fix)'
+            echo
+            echo "- Ported: **$ported_list**"
+            echo "- Rationale: the official OSS tarball ships no Wi-Fi/BT driver code (connectivity/{bt,wlan,fmradio,gps,connfem} and common/{Makefile,common_main,common_detect,debug_utility,test} were G85-only; config symbols were =y with zero driver objects linked)."
+            echo
+            echo '### connectivity/Makefile build lines after port'
+            echo '```text'
+            grep -n 'obj-y\|MODULE_NAME\|-objs' "$DST/Makefile" | head -n 40
+            echo '```'
+            echo
+            echo '### Post-port connectivity tree vs G85 (remaining differences)'
+            echo '```text'
+            diff -rq "$REF" "$DST" | head -n 40 || true
+            echo '```'
+          } >> "$report"
+
       - name: Apply production kernel integration delta
         shell: bash
         run: |
@@ -2212,7 +2285,7 @@ jobs:
             echo 'OSS source: release asset Kernel.tar.gz, tag oss-A055FXXS5CXF4'
             cat out/oss-source-info.txt
             if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
-              echo "Wi-Fi/BT fix round: official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); connectivity diff vs G85-JDM in the CI report"
+              echo "Wi-Fi/BT fix round: official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); G85-JDM connectivity drivers ported (connectivity/{bt,wlan,fmradio,gps,connfem} + common glue, Makefile/Kconfig from G85); connectivity diff vs G85-JDM in the CI report"
             fi
             echo "Integration: scripts/oss-cxf4/kernel-delta.patch (46 files) applied to the OSS tree; rejected files: ${rej_count}"
             echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
