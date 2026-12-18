@@ -1341,6 +1341,10 @@ jobs:
             exit 1
           }
 
+          echo '=== Freeing runner disk space ==='
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h "$GITHUB_WORKSPACE" /tmp | tee out/df-before-download.txt
+
           ASSET_URL='https://github.com/Tiego80/kernel_samsung_a05m/releases/download/oss-A055FXXS5CXF4/Kernel.tar.gz'
           echo "Downloading $ASSET_URL"
           if ! curl -fL --retry 4 --retry-delay 3 -o "$RUNNER_TEMP/Kernel.tar.gz" "$ASSET_URL" 2> out/oss-download.err; then
@@ -1386,6 +1390,14 @@ jobs:
           echo "OSS_TARBALL_SIZE=$tarball_size" >> "$GITHUB_ENV"
           echo "Kernel root: $OSS_ROOT"
           chmod -R u+w "$OSS_ROOT"
+          rm -f "$RUNNER_TEMP/Kernel.tar.gz"
+          {
+            echo
+            echo 'Disk usage after extraction (tarball removed):'
+            echo '```text'
+            df -h "$GITHUB_WORKSPACE" /tmp
+            echo '```'
+          } >> "$report"
 
           version_block="$(grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) =' "$OSS_ROOT/Makefile" | tr '\n' ' ')"
           echo "OSS kernel version: $version_block"
@@ -1587,6 +1599,8 @@ jobs:
                 grep -rn -m1 'constant-logical-operand' "$OSS_ROOT/Makefile" "$OSS_ROOT/scripts" 2>/dev/null | head -n 3 || true
                 echo '--- build_kernel.sh toolchain lines (Samsung expected toolchain) ---'
                 grep -n -i -E 'clang|gcc|LLVM|CC=' "$OSS_ROOT/build_kernel.sh" 2>/dev/null | head -n 25 || true
+                echo '--- disk usage at failure ---'
+                df -h "$GITHUB_WORKSPACE" /tmp || true
               elif [[ -s "$OUT/configure.log" ]]; then
                 echo '=== Configure errors and failures ==='
                 grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/configure.log" | tail -n 40 || true
