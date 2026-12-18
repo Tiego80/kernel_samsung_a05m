@@ -1247,6 +1247,14 @@ jobs:
       - name: Checkout kernel source
         uses: actions/checkout@v4
 
+      - name: Checkout G85-JDM reference tree for connectivity diff
+        if: ${{ inputs.oss_cxf4_wifi_bt_fix }}
+        uses: actions/checkout@v4
+        with:
+          ref: linux-4.19.y
+          path: g85-ref
+          fetch-depth: 1
+
       - name: Cache pinned toolchains
         uses: actions/cache@v4
         with:
@@ -2035,29 +2043,22 @@ jobs:
               echo '```text'
               conn_pat='COMBO|CONSYS|WMT|WIFI|WLAN|BTIF|CONFIG_BT(=|_| )|BLUETOOTH|HCIUART|FM_CHIP|MTK_FM|MTK_GPS|CONNECTIVITY|STP'
               grep -E "$conn_pat" "$OSS_ROOT/arch/arm64/configs/$OSS_DEFCONFIG" | sed 's/^/OSS: /' > out/conn-defconfig-oss.txt || true
-              if git fetch --depth=1 origin linux-4.19.y > out/prod-fetch.log 2>&1 && \
-                 git show FETCH_HEAD:arch/arm64/configs/rsuntk-a05m_defconfig > out/conn-defconfig-g85-raw.txt 2>/dev/null; then
-                grep -E "$conn_pat" out/conn-defconfig-g85-raw.txt | sed 's/^/G85: /' > out/conn-defconfig-g85.txt || true
+              if [[ -f "$GITHUB_WORKSPACE/g85-ref/arch/arm64/configs/rsuntk-a05m_defconfig" ]]; then
+                grep -E "$conn_pat" "$GITHUB_WORKSPACE/g85-ref/arch/arm64/configs/rsuntk-a05m_defconfig" | sed 's/^/G85: /' > out/conn-defconfig-g85.txt || true
                 diff -u out/conn-defconfig-g85.txt out/conn-defconfig-oss.txt || true
               else
-                echo 'production rsuntk-a05m_defconfig unavailable (fetch/show failed)'
+                echo 'g85-ref checkout missing rsuntk-a05m_defconfig'
               fi
               echo '```'
               echo
               echo '### Connectivity tree diff vs G85-JDM (drivers/misc/mediatek/connectivity)'
               echo '```text'
-              if [[ -d "$OSS_ROOT/drivers/misc/mediatek/connectivity" ]]; then
-                mkdir -p "$RUNNER_TEMP/prod-conn"
-                git archive FETCH_HEAD drivers/misc/mediatek/connectivity 2>/dev/null | tar -x -C "$RUNNER_TEMP/prod-conn" || true
-                if [[ -d "$RUNNER_TEMP/prod-conn/drivers/misc/mediatek/connectivity" ]]; then
-                  diff -rq "$RUNNER_TEMP/prod-conn/drivers/misc/mediatek/connectivity" "$OSS_ROOT/drivers/misc/mediatek/connectivity" > out/conn-tree.diff 2>&1 || true
-                  echo "differing/missing entries: $(wc -l < out/conn-tree.diff)"
-                  head -n 100 out/conn-tree.diff
-                else
-                  echo 'production connectivity tree unavailable from git archive'
-                fi
+              if [[ -d "$OSS_ROOT/drivers/misc/mediatek/connectivity" && -d "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" ]]; then
+                diff -rq "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" "$OSS_ROOT/drivers/misc/mediatek/connectivity" > out/conn-tree.diff 2>&1 || true
+                echo "differing/missing entries: $(wc -l < out/conn-tree.diff)"
+                head -n 120 out/conn-tree.diff
               else
-                echo 'OSS tree has no drivers/misc/mediatek/connectivity directory'
+                echo "OSS connectivity dir: $([[ -d "$OSS_ROOT/drivers/misc/mediatek/connectivity" ]] && echo present || echo MISSING); g85-ref connectivity dir: $([[ -d "$GITHUB_WORKSPACE/g85-ref/drivers/misc/mediatek/connectivity" ]] && echo present || echo MISSING)"
               fi
               echo '```'
             } >> "$report"
@@ -2142,8 +2143,12 @@ jobs:
               echo
               echo '### Linked connectivity symbols and modules'
               echo '```text'
-              grep -iE ' (wmt_|consys|stpbt|bt_drv|fm_drv|drv_wlan|wlan_|connsys)' "$OUT/vmlinux.symbols" | head -n 40 || true
-              echo "connectivity symbol matches: $(grep -icE 'wmt_|consys|stpbt|bt_drv|wlan_' "$OUT/vmlinux.symbols" || true)"
+              for family in 'wmt' 'consys|connsys' 'stp|bt_drv|mtk_bt' 'wlan|wifi' 'fm_drv|fm_' ; do
+                n="$(grep -icE "[[:space:]].*($family)" "$OUT/vmlinux.symbols" || true)"
+                echo "family '$family': $n symbols"
+                grep -iE "[[:space:]].*($family)" "$OUT/vmlinux.symbols" | head -n 8 || true
+                echo
+              done
               echo 'Loadable modules built:'
               find "$OUT" -name '*.ko' | sed "s|^$OUT/||" | head -n 40 || true
               echo "module count: $(find "$OUT" -name '*.ko' | wc -l | tr -d ' ')"
