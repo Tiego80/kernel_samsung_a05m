@@ -1583,9 +1583,13 @@ jobs:
                 "$line" "$status" "$pipeline_statuses" "$command"
               if [[ -s "$OUT/build.log" ]]; then
                 echo '=== Build errors and failures ==='
-                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/build.log" | tail -n 40 || true
+                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/build.log" | tail -n 120 || true
+                echo '=== Failing make targets ==='
+                grep -n '\*\*\*' "$OUT/build.log" | head -n 40 || true
+                echo '=== Build stats ==='
+                echo "nproc=$(nproc) build_log_lines=$(wc -l < "$OUT/build.log")"
                 echo '=== Build log tail ==='
-                tail -n 30 "$OUT/build.log"
+                tail -n 60 "$OUT/build.log"
                 echo '=== UCLAMP / sched diagnostics ==='
                 grep -E '^(# )?CONFIG_UCLAMP|^CONFIG_SCHED_TUNE|^CONFIG_CPU_FREQ|^# CONFIG_CPU_FREQ' "$OUT/.config" || true
                 echo '--- OSS sched.h around uclamp_se_set ---'
@@ -1710,7 +1714,7 @@ jobs:
           git -C "$KSUN_DIR" diff --check
 
           echo "=== Defconfig ($OSS_DEFCONFIG) ==="
-          make O="$OUT" "$OSS_DEFCONFIG" 2>&1 | tee -a "$OUT/configure.log"
+          make O="$OUT" "$OSS_DEFCONFIG" > "$OUT/configure.log" 2>&1
           ./scripts/config --file "$OUT/.config" \
             --enable MODULES \
             --enable KSU \
@@ -1744,7 +1748,7 @@ jobs:
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
             --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a "$OUT/configure.log"
-          make O="$OUT" olddefconfig 2>&1 | tee -a "$OUT/configure.log"
+          make O="$OUT" olddefconfig >> "$OUT/configure.log" 2>&1
 
           declare -A kcfg_known_cache=()
           config_key() {
@@ -1850,7 +1854,7 @@ jobs:
           } >> "$report"
 
           echo '=== Target UAPI headers for KSUN preinit ==='
-          make O="$OUT" headers_install INSTALL_HDR_PATH="$OUT/usr" 2>&1 | tee -a "$OUT/configure.log"
+          make O="$OUT" headers_install INSTALL_HDR_PATH="$OUT/usr" >> "$OUT/configure.log" 2>&1
           if [[ ! -s "$OUT/usr/include/linux/unistd.h" ]]; then
             fail_oss 'Target UAPI headers were not installed at out/usr/include/linux/unistd.h.'
           fi
@@ -1861,6 +1865,8 @@ jobs:
 
           echo '=== Build Image ==='
           make O="$OUT" -j"$(nproc)" \
+            LLVM=1 \
+            LLVM_IAS=1 \
             CC="$CLANG_BIN/clang" \
             LD="$CLANG_BIN/ld.lld" \
             AR="$CLANG_BIN/llvm-ar" \
@@ -1871,7 +1877,7 @@ jobs:
             READELF="$CLANG_BIN/llvm-readelf" \
             KSU_NEXT_MANAGER_SIZE=0x3e6 \
             KSU_NEXT_MANAGER_HASH=79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7 \
-            Image 2>&1 | tee "$OUT/build.log"
+            Image > "$OUT/build.log" 2>&1
 
           require_nonempty_file() {
             if [[ ! -s "$1" ]]; then
