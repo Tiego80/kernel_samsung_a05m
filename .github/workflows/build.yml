@@ -13,13 +13,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_build:
+        description: Build the official Samsung OSS A055FXXS5CXF4 kernel with the production KSUN legacy + SUSFS v2.4.0 + SELinux-hide v8 stack
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -498,7 +503,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -870,7 +875,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1223,3 +1228,714 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
+
+  build_oss_cxf4:
+    if: ${{ inputs.oss_cxf4_build }}
+    name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + KSUN legacy + SUSFS v2.4.0 + hide v8
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+
+      - name: Cache pinned toolchains
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/kernel-toolchains
+          key: ${{ runner.os }}-a05m-clang-r383902-gcc-14.2-v1
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison flex gcc g++ git make perl python3 zip unzip xz-utils \
+            libelf-dev libssl-dev libncurses-dev device-tree-compiler libfdt-dev rsync
+
+      - name: Download pinned toolchains
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          TOOLCHAIN_ROOT="$RUNNER_TEMP/kernel-toolchains"
+          echo "TOOLCHAIN_ROOT=$TOOLCHAIN_ROOT" >> "$GITHUB_ENV"
+          CLANG_ROOT="$TOOLCHAIN_ROOT/clang"
+          GCC_ROOT="$TOOLCHAIN_ROOT/gcc"
+          mkdir -p "$CLANG_ROOT" "$GCC_ROOT"
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/clang-r383902.tar.gz' \
+              -o "$TOOLCHAIN_ROOT/clang-r383902.tar.gz"
+            tar -xzf "$TOOLCHAIN_ROOT/clang-r383902.tar.gz" -C "$CLANG_ROOT"
+          fi
+
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            curl -fL --retry 4 --retry-delay 3 \
+              'https://github.com/ravindu644/Android-Kernel-Tutorials/releases/download/toolchains/arm-gnu-toolchain-14.2.rel1-x86_64-aarch64-none-linux-gnu.tar.xz' \
+              -o "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz"
+            tar -xf "$TOOLCHAIN_ROOT/gcc-14.2.tar.xz" -C "$GCC_ROOT"
+          fi
+
+          clang_path="$(find "$CLANG_ROOT" -path '*/bin/clang' -print -quit)"
+          gcc_path="$(find "$GCC_ROOT" -path '*/bin/aarch64-none-linux-gnu-gcc' -print -quit)"
+          if [[ -z "$clang_path" || ! -x "$clang_path" ]]; then
+            echo "clang-r383902 archive did not contain an executable bin/clang" >&2
+            find "$CLANG_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
+          if [[ -z "$gcc_path" || ! -x "$gcc_path" ]]; then
+            echo "Arm GNU toolchain archive did not contain aarch64-none-linux-gnu-gcc" >&2
+            find "$GCC_ROOT" -maxdepth 5 -print | head -n 100 >&2 || true
+            exit 1
+          fi
+
+          CLANG_BIN="$(dirname "$clang_path")"
+          GCC_BIN="$(dirname "$gcc_path")"
+          test -x "$CLANG_BIN/ld.lld"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-as"
+          test -x "$GCC_BIN/aarch64-none-linux-gnu-elfedit"
+          "$CLANG_BIN/clang" --version | tee "$TOOLCHAIN_ROOT/clang-version.txt"
+          "$CLANG_BIN/ld.lld" --version
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+          if ! "$CLANG_BIN/clang" --version | head -n 1 | grep -Eqi '11\.0\.1|r383902'; then
+            echo 'Expected the pinned Android clang r383902 / clang 11.0.1 toolchain.' >&2
+            exit 1
+          fi
+          {
+            echo "CLANG_BIN=$CLANG_BIN"
+            echo "GCC_BIN=$GCC_BIN"
+          } >> "$GITHUB_ENV"
+
+      - name: Download and extract Samsung OSS kernel
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p out
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          {
+            echo '<!-- oss-cxf4-ci-report -->'
+            echo '# OSS A055FXXS5CXF4 + root stack CI report'
+            echo
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Dispatch input: oss_cxf4_build=true"
+          } > "$report"
+
+          fail_oss() {
+            local message="$1"
+            {
+              echo
+              echo '## FAILURE'
+              echo
+              echo '```text'
+              echo "$message"
+              echo '```'
+            } >> "$report"
+            printf '%s\n' "$message" | tee out/failure-summary.txt >&2
+            echo "::error title=OSS CxF4 build::$message"
+            exit 1
+          }
+
+          ASSET_URL='https://github.com/Tiego80/kernel_samsung_a05m/releases/download/oss-A055FXXS5CXF4/Kernel.tar.gz'
+          echo "Downloading $ASSET_URL"
+          if ! curl -fL --retry 4 --retry-delay 3 -o "$RUNNER_TEMP/Kernel.tar.gz" "$ASSET_URL" 2> out/oss-download.err; then
+            fail_oss "OSS Kernel.tar.gz download failed: $(tr '\n' ' ' < out/oss-download.err | tail -c 500)"
+          fi
+          tarball_size="$(stat -c%s "$RUNNER_TEMP/Kernel.tar.gz")"
+          echo "Tarball size: $tarball_size bytes"
+          if (( tarball_size < 200000000 )); then
+            fail_oss "OSS Kernel.tar.gz is unexpectedly small: $tarball_size bytes (expected about 218326645)"
+          fi
+          if ! gzip -t "$RUNNER_TEMP/Kernel.tar.gz" 2> out/oss-gzip.err; then
+            fail_oss "OSS Kernel.tar.gz failed the gzip integrity test: $(tr '\n' ' ' < out/oss-gzip.err)"
+          fi
+          tarball_sha="$(sha256sum "$RUNNER_TEMP/Kernel.tar.gz" | awk '{print $1}')"
+
+          mkdir -p "$RUNNER_TEMP/oss-cxf4"
+          {
+            echo
+            echo '## OSS source'
+            echo
+            echo 'Tarball listing (first 20 entries):'
+            echo '```text'
+            tar -tzf "$RUNNER_TEMP/Kernel.tar.gz" | head -n 20 || true
+            echo '```'
+          } >> "$report"
+          if ! tar -xzf "$RUNNER_TEMP/Kernel.tar.gz" -C "$RUNNER_TEMP/oss-cxf4" > out/oss-extract.log 2>&1; then
+            fail_oss "OSS Kernel.tar.gz extraction failed: $(tail -c 600 out/oss-extract.log)"
+          fi
+
+          OSS_ROOT=''
+          for cand in "$RUNNER_TEMP/oss-cxf4"/*/ "$RUNNER_TEMP/oss-cxf4"; do
+            if [[ -f "$cand/Makefile" ]] && grep -q '^VERSION = 4' "$cand/Makefile" && grep -q '^PATCHLEVEL = 19' "$cand/Makefile"; then
+              OSS_ROOT="${cand%/}"
+              break
+            fi
+          done
+          if [[ -z "$OSS_ROOT" ]]; then
+            found="$(find "$RUNNER_TEMP/oss-cxf4" -maxdepth 4 -name Makefile -print 2>/dev/null | head -n 20 | tr '\n' ' ')"
+            fail_oss "Could not locate the Linux 4.19 kernel root in the OSS tarball. Makefiles found: $found"
+          fi
+          echo "OSS_ROOT=$OSS_ROOT" >> "$GITHUB_ENV"
+          echo "OSS_TARBALL_SHA256=$tarball_sha" >> "$GITHUB_ENV"
+          echo "OSS_TARBALL_SIZE=$tarball_size" >> "$GITHUB_ENV"
+          echo "Kernel root: $OSS_ROOT"
+
+          version_block="$(grep -E '^(VERSION|PATCHLEVEL|SUBLEVEL|EXTRAVERSION) =' "$OSS_ROOT/Makefile" | tr '\n' ' ')"
+          echo "OSS kernel version: $version_block"
+          defconfig_list="$(ls "$OSS_ROOT/arch/arm64/configs" | tr '\n' ' ')"
+          {
+            echo "- Asset: \`Kernel.tar.gz\` tag \`oss-A055FXXS5CXF4\` ($tarball_size bytes, sha256 \`$tarball_sha\`)"
+            echo "- Extracted kernel root: \`$OSS_ROOT\`"
+            echo "- Makefile version: $version_block"
+            echo "- Defconfigs present: $defconfig_list"
+          } >> "$report"
+
+          OSS_DEFCONFIG=''
+          if [[ -f "$OSS_ROOT/arch/arm64/configs/a05m_defconfig" ]]; then
+            OSS_DEFCONFIG='a05m_defconfig'
+          else
+            OSS_DEFCONFIG="$(ls "$OSS_ROOT/arch/arm64/configs" | grep -iE 'a05' | head -n 1 || true)"
+          fi
+          if [[ -z "$OSS_DEFCONFIG" ]]; then
+            fail_oss "No a05m/A055F defconfig found in the OSS tree. Defconfigs present: $defconfig_list"
+          fi
+          echo "OSS_DEFCONFIG=$OSS_DEFCONFIG" >> "$GITHUB_ENV"
+          echo "OSS defconfig: $OSS_DEFCONFIG"
+          echo "- Selected defconfig: \`$OSS_DEFCONFIG\`" >> "$report"
+
+          {
+            echo "OSS tag: oss-A055FXXS5CXF4"
+            echo "OSS tarball sha256: $tarball_sha"
+            echo "OSS tarball size: $tarball_size"
+            echo "OSS kernel: $version_block"
+            echo "OSS defconfig: $OSS_DEFCONFIG"
+          } > out/oss-source-info.txt
+
+      - name: Apply production kernel integration delta
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          delta="$GITHUB_WORKSPACE/scripts/oss-cxf4/kernel-delta.patch"
+          mkdir -p out
+          if [[ ! -f "$delta" ]]; then
+            echo "::error title=OSS CxF4 build::scripts/oss-cxf4/kernel-delta.patch is missing from the checkout"
+            echo 'kernel-delta.patch is missing from the checkout.' >> "$report"
+            exit 1
+          fi
+          set +e
+          patch -p1 -F5 --batch --forward -d "$OSS_ROOT" -i "$delta" > out/delta-apply.log 2>&1
+          patch_status=$?
+          set -e
+          mkdir -p out/delta-rejects
+          while IFS= read -r rej; do
+            rel="${rej#"$OSS_ROOT"/}"
+            mkdir -p "out/delta-rejects/$(dirname "$rel")"
+            cp "$rej" "out/delta-rejects/$rel.rej"
+          done < <(find "$OSS_ROOT" -name '*.rej' | sort)
+          rej_count="$(find "$OSS_ROOT" -name '*.rej' | wc -l | tr -d ' ')"
+          {
+            echo
+            echo '## Production kernel integration delta'
+            echo
+            echo "- Patch: \`scripts/oss-cxf4/kernel-delta.patch\` (46 files ported from production tip $GITHUB_SHA)"
+            echo "- \`patch\` exit status: $patch_status"
+            echo "- Rejected files: $rej_count"
+            if (( rej_count > 0 )); then
+              echo '- Rejected paths:'
+              find "$OSS_ROOT" -name '*.rej' | sort | while IFS= read -r r; do echo "  - \`${r#"$OSS_ROOT"/}\`"; done
+            fi
+            echo
+            echo '<details><summary>patch output (tail)</summary>'
+            echo
+            echo '```text'
+            tail -n 100 out/delta-apply.log
+            echo '```'
+            echo
+            echo '</details>'
+          } >> "$report"
+          echo "Delta patch exit=$patch_status rejects=$rej_count"
+          echo "::notice title=OSS CxF4 delta::patch exit $patch_status, rejected files $rej_count"
+
+      - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          mkdir -p out
+          export KSUN_DIR="$RUNNER_TEMP/ksu_next"
+          echo "KSUN_DIR=$KSUN_DIR" >> "$GITHUB_ENV"
+          set +e
+          bash "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" 2>&1 | tee out/ksun-setup.log
+          setup_status=${PIPESTATUS[0]}
+          set -e
+          {
+            echo
+            echo '## KernelSU-Next legacy + SUSFS + hide-v8 integration'
+            echo
+            echo '```text'
+            tail -n 70 out/ksun-setup.log
+            echo '```'
+          } >> "$report"
+          if [[ "$setup_status" -ne 0 ]]; then
+            cp out/ksun-setup.log out/failure-summary.txt
+            echo "::error title=OSS CxF4 setup::setup-kernelsu.sh exited with status $setup_status"
+            exit "$setup_status"
+          fi
+
+      - name: Configure and build OSS Image
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          OUT="$GITHUB_WORKSPACE/out"
+          mkdir -p "$OUT"
+          : > "$OUT/configure.log"
+
+          fail_oss() {
+            local message="$1"
+            printf '%s\n' "$message" | tee "$OUT/failure-summary.txt" >&2
+            echo "::error title=OSS CxF4 build::$message"
+            exit 1
+          }
+
+          report_command_failure() {
+            local status="$1"
+            local line="$2"
+            local command="$3"
+            local pipeline_statuses="$4"
+            trap - ERR
+            {
+              printf 'Command failed at line %s (exit %s; pipeline statuses: %s): %s\n' \
+                "$line" "$status" "$pipeline_statuses" "$command"
+              if [[ -s "$OUT/build.log" ]]; then
+                echo '=== Build errors and failures ==='
+                grep -nEi 'error:|fatal error|undefined reference|no rule to make target|out of memory|killed|terminated|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/build.log" | tail -n 40 || true
+                echo '=== Build log tail ==='
+                tail -n 30 "$OUT/build.log"
+              elif [[ -s "$OUT/configure.log" ]]; then
+                echo '=== Configure errors and failures ==='
+                grep -nEi 'error:|fatal error|no rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' "$OUT/configure.log" | tail -n 40 || true
+                echo '=== Configure log tail ==='
+                tail -n 40 "$OUT/configure.log"
+              fi
+            } > "$OUT/failure-summary.txt"
+            cat "$OUT/failure-summary.txt" >&2
+            exit "$status"
+          }
+          trap 'report_command_failure "$?" "$LINENO" "$BASH_COMMAND" "${PIPESTATUS[*]}"' ERR
+
+          cd "$OSS_ROOT"
+
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KCFLAGS=-w
+          export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
+          export CC="$CLANG_BIN/clang"
+          export LD="$CLANG_BIN/ld.lld"
+          export AR="$CLANG_BIN/llvm-ar"
+          export NM="$CLANG_BIN/llvm-nm"
+          export OBJCOPY="$CLANG_BIN/llvm-objcopy"
+          export OBJDUMP="$CLANG_BIN/llvm-objdump"
+          export STRIP="$CLANG_BIN/llvm-strip"
+          export READELF="$CLANG_BIN/llvm-readelf"
+          export PATH="$CLANG_BIN:$GCC_BIN:$PATH"
+
+          echo '=== Toolchain ==='
+          "$CLANG_BIN/clang" --version | head -n 1
+          "$CLANG_BIN/ld.lld" --version | head -n 1
+          "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
+
+          echo '=== KernelSU-Next source pin ==='
+          test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
+          test "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" = 'v3.4.0-legacy'
+          KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
+          test "$KSUN_GIT_COUNT" = '3038'
+          test "$((30000 + KSUN_GIT_COUNT + 289))" = '33327'
+          grep -qx '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"
+          grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'if (!rs->enforcing && !ksu_late_loaded)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'Present the initial SELinux epoch to app-UID probes' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'fs->sequence = 0;' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'fs->policyload = 0;' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'tclass, 1, &avd, GFP_KERNEL' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          if grep -Fq 'ksu_selinux_reported_policyload' "$KSUN_DIR/kernel/feature/selinux_hide.c"; then
+            fail_oss 'Forbidden hide variant marker present: ksu_selinux_reported_policyload'
+          fi
+          if grep -Fq 'status/access seqno split under hide' "$KSUN_DIR/kernel/feature/selinux_hide.c"; then
+            fail_oss 'Forbidden hide variant marker present: status/access seqno split under hide'
+          fi
+          grep -Fq 'snapshot and normalize status on the first status open' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'Keep context writes on SELinux' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'if (ino == KSU_SEL_CONTEXT_INO)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'return orig_sel_write(file, ubuf, size, pos);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          if grep -Fq 'security_context_valid_with_policydb' "$KSUN_DIR/kernel/feature/selinux_hide.c"; then
+            fail_oss 'Forbidden hide variant marker present: security_context_valid_with_policydb'
+          fi
+          grep -Fq 'ksu_selinux_hide_pre_ksu_type_table' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          if grep -Fq 'ksu_hook_proc_attr_write' "$KSUN_DIR/kernel/feature/selinux_hide.c"; then
+            fail_oss 'Forbidden proc-attr denylist hook present in selinux_hide.c'
+          fi
+          if grep -Fq 'ksu_proc_pid_attr_write' "$KSUN_DIR/kernel/feature/selinux_hide.c"; then
+            fail_oss 'Forbidden proc-attr denylist hook present in selinux_hide.c'
+          fi
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_should_filter_current' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_is_hidden_type' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_is_hidden_type(name, name_len)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_context_has_type(context, KERNEL_SU_DOMAIN)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_context_has_type(context, KERNEL_SU_FILE)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'is_ksu_domain()' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_add_type(KERNEL_SU_FILE);' "$KSUN_DIR/kernel/feature/selinux_hide.c"
+          grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$KSUN_DIR/kernel/selinux/selinux.c"
+          grep -Fq 'ksu_selinux_hide_should_filter_current()' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_pre_ksu_type_table()' security/selinux/ss/services.c
+          grep -Fq 'hashtab_search(type_table, scontextp)' security/selinux/ss/services.c
+          grep -Fq 'type_not_found' security/selinux/ss/services.c
+          grep -Fq '!(reject_ksu_types && type_not_found)' security/selinux/ss/services.c
+          if grep -Fq 'ksu_selinux_hide_is_hidden_type(scontextp, strlen(scontextp))' security/selinux/ss/services.c || \
+              grep -Fq 'hidden_ksu_type' security/selinux/ss/services.c || \
+              grep -Fq 'ksu_selinux_hide_reject_hidden_context(str)' security/selinux/ss/services.c; then
+            fail_oss 'The pre-type-lookup KSU-specific conversion branch must not be present.'
+          fi
+          grep -Fq 'ksu_selinux_hide_trusted_context_to_secid' security/selinux/ss/services.c
+          grep -Fq 'ksu_selinux_hide_reject_hidden_context(scontext)' security/selinux/hooks.c
+          grep -Fq 'selinux_hide_validate_netlink_sid(newsid, "socket_create")' security/selinux/hooks.c
+          grep -Fq 'susfs_init();' "$KSUN_DIR/kernel/core/init.c"
+          grep -Fq 'ksu_handle_execve_sucompat_manual' "$KSUN_DIR/kernel/feature/sucompat.c"
+          grep -Fq 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KSUN_DIR/kernel/Kconfig"
+          grep -Fq 'case CMD_SUSFS_SET_PRIORITY_UID_FILTER:' "$KSUN_DIR/kernel/supercall/supercall.c"
+          grep -Fq 'config KSU_SUSFS_AVC_LOG_SPOOFING' "$KSUN_DIR/kernel/Kconfig"
+          grep -Fq 'case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:' "$KSUN_DIR/kernel/supercall/supercall.c"
+          grep -Fq 'susfs_avc_log_spoof_proc_ops' fs/susfs.c
+          grep -Fq 'susfs_avc_log_spoof_hit' security/selinux/avc.c
+          grep -Fq 'susfs_parse_priority_app_strings();' "$KSUN_DIR/kernel/manager/pkg_observer.c"
+          grep -Fq '#define SUSFS_VERSION "v2.4.0"' include/linux/susfs.h
+          if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
+              fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; then
+            fail_oss 'The unverified SUS_PATH UID-filter variant must not be enabled.'
+          fi
+          git -C "$KSUN_DIR" diff --check
+
+          echo "=== Defconfig ($OSS_DEFCONFIG) ==="
+          make O="$OUT" "$OSS_DEFCONFIG" 2>&1 | tee -a "$OUT/configure.log"
+          ./scripts/config --file "$OUT/.config" \
+            --enable MODULES \
+            --enable KSU \
+            --enable KSU_MANUAL_HOOK \
+            --disable KSU_KPROBES_HOOK \
+            --disable KSU_SYSCALL_TABLE_HOOK \
+            --disable KPROBES \
+            --disable KRETPROBES \
+            --enable KSU_SUSFS \
+            --enable KSU_SUSFS_SUS_PATH \
+            --enable KSU_SUSFS_SUS_MOUNT \
+            --enable KSU_SUSFS_SUS_KSTAT \
+            --enable KSU_SUSFS_SPOOF_UNAME \
+            --enable KSU_SUSFS_ENABLE_LOG \
+            --enable KSU_SUSFS_AVC_LOG_SPOOFING \
+            --enable KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            --enable KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            --enable KSU_SUSFS_OPEN_REDIRECT \
+            --enable KSU_SUSFS_SUS_MAP \
+            --enable KSU_SUSFS_PRIORITY_UID_FILTER \
+            --enable EXT4_FS \
+            --enable THREAD_INFO_IN_TASK \
+            --enable KALLSYMS \
+            --enable KALLSYMS_ALL \
+            --enable DEBUG_KERNEL \
+            --enable MTK_COMBO_BT \
+            --disable LLVM_POLLY \
+            --disable SND_SOC_MT6357_ACCDET \
+            --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a "$OUT/configure.log"
+          make O="$OUT" olddefconfig 2>&1 | tee -a "$OUT/configure.log"
+
+          require_config() {
+            if ! grep -qx -- "$1" "$OUT/.config"; then
+              fail_oss "Required config missing: $1"
+            fi
+          }
+          require_config 'CONFIG_MODULES=y'
+          require_config 'CONFIG_KSU=y'
+          require_config 'CONFIG_KSU_MANUAL_HOOK=y'
+          require_config '# CONFIG_KPROBES is not set'
+          require_config 'CONFIG_KSU_SUSFS=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_KSTAT=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y'
+          require_config 'CONFIG_KSU_SUSFS_ENABLE_LOG=y'
+          require_config 'CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y'
+          require_config 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
+          require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
+          require_config 'CONFIG_KSU_SUSFS_OPEN_REDIRECT=y'
+          require_config 'CONFIG_KSU_SUSFS_SUS_MAP=y'
+          require_config 'CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y'
+          require_config 'CONFIG_DEBUG_KERNEL=y'
+          require_config 'CONFIG_KALLSYMS=y'
+          require_config 'CONFIG_KALLSYMS_ALL=y'
+          require_config 'CONFIG_EXT4_FS=y'
+          require_config 'CONFIG_THREAD_INFO_IN_TASK=y'
+          require_config '# CONFIG_LLVM_POLLY is not set'
+          require_config '# CONFIG_SND_SOC_MT6357_ACCDET is not set'
+          require_config '# CONFIG_SND_SOC_MT6359_ACCDET is not set'
+          require_config 'CONFIG_MTK_COMBO_BT=y'
+          require_config 'CONFIG_MTK_COMBO_WIFI=y'
+          require_config 'CONFIG_MTK_COMBO=y'
+          require_config 'CONFIG_MTK_COMBO_CHIP_CONSYS_6768=y'
+          require_config 'CONFIG_WLAN=y'
+
+          if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$|^CONFIG_KPROBES=y$|^CONFIG_KRETPROBES=y$' "$OUT/.config"; then
+            fail_oss 'Only manual KernelSU-Next hooks are allowed in this build.'
+          fi
+
+          {
+            echo
+            echo '## Configuration'
+            echo
+            echo "- Defconfig: \`$OSS_DEFCONFIG\` (OSS stock) plus the production root/board override set"
+            echo '- All required root, board, and parity config assertions passed.'
+          } >> "$report"
+
+          echo '=== Target UAPI headers for KSUN preinit ==='
+          make O="$OUT" headers_install INSTALL_HDR_PATH="$OUT/usr" 2>&1 | tee -a "$OUT/configure.log"
+          if [[ ! -s "$OUT/usr/include/linux/unistd.h" ]]; then
+            fail_oss 'Target UAPI headers were not installed at out/usr/include/linux/unistd.h.'
+          fi
+
+          echo '=== Effective configuration ==='
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=)' "$OUT/.config" \
+            | tee "$OUT/effective-config-snippet.txt"
+
+          echo '=== Build Image ==='
+          make O="$OUT" -j"$(nproc)" \
+            KSU_NEXT_MANAGER_SIZE=0x3e6 \
+            KSU_NEXT_MANAGER_HASH=79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7 \
+            Image 2>&1 | tee "$OUT/build.log"
+
+          require_nonempty_file() {
+            if [[ ! -s "$1" ]]; then
+              fail_oss "Expected build output missing or empty: $1"
+            fi
+            echo "Verified output: $1"
+          }
+          require_nonempty_file "$OUT/arch/arm64/boot/Image"
+          require_nonempty_file "$OUT/vmlinux"
+
+          image_size="$(stat -c%s "$OUT/arch/arm64/boot/Image")"
+          min_image_size=$((15 * 1024 * 1024))
+          if (( image_size < min_image_size )); then
+            fail_oss "Image is abnormally small: $image_size bytes (minimum $min_image_size bytes, expected about 30MB class)"
+          fi
+          echo "Image size: $image_size bytes (gate: >= $min_image_size)"
+          echo "- Image size: $image_size bytes (healthy-size gate >= $min_image_size passed)" >> "$report"
+          echo "$image_size" > "$OUT/image-size.txt"
+
+          echo '=== Root symbol verification ==='
+          "$CLANG_BIN/llvm-nm" "$OUT/vmlinux" > "$OUT/vmlinux.symbols"
+          required_symbols=(
+            kernelsu_init
+            ksu_handle_input_handle_event
+            ksu_handle_execve_ksud
+            ksu_handle_execve_sucompat_manual
+            ksu_handle_faccessat
+            ksu_handle_stat
+            ksu_handle_sys_read
+            ksu_handle_sys_reboot
+            ksu_handle_setresuid
+            ksu_selinux_hide_pre_ksu_type_table
+            ksu_selinux_hide_reject_hidden_context
+            ksu_selinux_hide_should_filter_current
+            ksu_selinux_hide_is_hidden_type
+            ksu_selinux_hide_trusted_context_to_secid
+            susfs_init
+            susfs_get_non_sus_mnt_id_from_mnt
+            susfs_enable_log
+            susfs_get_enabled_features
+            susfs_set_avc_log_spoofing
+            susfs_avc_log_spoof_hit
+            susfs_is_priority_uid_filtered
+            susfs_set_priority_uid_filter
+          )
+          for symbol in "${required_symbols[@]}"; do
+            if ! grep -Eq "[[:space:]]${symbol}$" "$OUT/vmlinux.symbols"; then
+              fail_oss "Expected linked KSUN/SUSFS symbol missing from vmlinux: $symbol"
+            fi
+          done
+
+          "$CLANG_BIN/llvm-nm" --undefined-only "$OUT/vmlinux" > "$OUT/vmlinux.undefined"
+          if grep -E '[[:space:]](ksu_|susfs_|sukisu_kpm)' "$OUT/vmlinux.undefined"; then
+            fail_oss 'Unresolved KernelSU/SUSFS symbol remains in final vmlinux.'
+          fi
+          {
+            echo '- All required KSUN/SUSFS/hide-v8 symbols linked; no unresolved root symbols.'
+          } >> "$report"
+
+      - name: Report build failure details
+        if: failure()
+        shell: bash
+        run: |
+          set +e
+          summary="$RUNNER_TEMP/kernel-build-failure-summary.txt"
+          mkdir -p out
+          if [[ -s out/failure-summary.txt ]]; then
+            cp out/failure-summary.txt "$summary"
+          elif [[ -s out/build.log ]]; then
+            grep -nE 'error:|fatal error:|undefined reference|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/build.log | tail -n 40 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 150 out/build.log > "$summary"
+            fi
+          elif [[ -s out/configure.log ]]; then
+            grep -nE 'error:|fatal error:|No rule to make target|Error [0-9]+|make([[][0-9]+[]])?: [*][*][*]' out/configure.log | tail -n 40 > "$summary"
+            if [[ ! -s "$summary" ]]; then
+              tail -n 150 out/configure.log > "$summary"
+            fi
+          elif [[ -s out/ksun-setup.log ]]; then
+            tail -n 150 out/ksun-setup.log > "$summary"
+          else
+            echo 'The OSS configure/build step failed before logs were initialized.' > "$summary"
+          fi
+          cp "$summary" out/failure-summary.txt
+          {
+            echo '## OSS kernel build failure summary'
+            echo
+            echo '```text'
+            cat "$summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Package OSS build outputs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          mkdir -p artifacts
+          cp -v out/arch/arm64/boot/Image artifacts/Image
+          cp -v out/effective-config-snippet.txt artifacts/effective-config.txt
+          image_size="$(stat -c%s artifacts/Image)"
+          rej_count="$(find "$OSS_ROOT" -name '*.rej' 2>/dev/null | wc -l | tr -d ' ')"
+          {
+            echo 'Device: Samsung Galaxy A055F (SM-A055F), MT6768 — official Samsung OSS kernel'
+            echo 'OSS source: release asset Kernel.tar.gz, tag oss-A055FXXS5CXF4'
+            cat out/oss-source-info.txt
+            echo "Integration: scripts/oss-cxf4/kernel-delta.patch (46 files) applied to the OSS tree; rejected files: ${rej_count}"
+            echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
+            echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
+            echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
+            echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, manual KSU hooks, kprobes off)"
+            echo 'Toolchain: Android clang r383902 + Arm GNU GCC 14.2 (production CI style; same lineage as this Samsung OSS tree)'
+            echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
+            echo "Integration commit: $(git rev-parse HEAD)"
+            echo "Image size: $image_size bytes"
+            echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
+            echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"
+            sha256sum artifacts/Image
+          } > artifacts/build-info.txt
+          (cd artifacts && zip -9 -q kernel-samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8.zip Image build-info.txt effective-config.txt)
+          ls -lh artifacts/Image artifacts/*.zip artifacts/build-info.txt
+          {
+            echo
+            echo '## Result'
+            echo
+            echo "- SUCCESS: artifact \`samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8\` uploaded (Image $image_size bytes)."
+          } >> "$report"
+
+      - name: Upload OSS kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8
+          path: |
+            out/arch/arm64/boot/Image
+            artifacts/kernel-samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8.zip
+            artifacts/build-info.txt
+            artifacts/effective-config.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload OSS failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: samsung-a05m-oss-cxf4-build-failure-diagnostics
+          path: |
+            out/.config
+            out/configure.log
+            out/build.log
+            out/failure-summary.txt
+            out/vmlinux.symbols
+            out/vmlinux.undefined
+            out/delta-apply.log
+            out/delta-rejects/
+            out/ksun-setup.log
+            out/oss-source-info.txt
+            out/image-size.txt
+            oss-report.md
+            ${{ runner.temp }}/kernel-toolchains/clang-version.txt
+          if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+
+      - name: Publish OSS build report to the pull request
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          if [[ ! -s "$report" ]]; then
+            {
+              echo '<!-- oss-cxf4-ci-report -->'
+              echo '# OSS A055FXXS5CXF4 + root stack CI report'
+              echo
+              echo 'The report file was not generated; the run failed before the OSS extract step.'
+            } > "$report"
+          fi
+          if [[ -s "$GITHUB_WORKSPACE/out/failure-summary.txt" ]]; then
+            {
+              echo
+              echo '## Failure summary'
+              echo
+              echo '```text'
+              tail -n 150 "$GITHUB_WORKSPACE/out/failure-summary.txt"
+              echo '```'
+            } >> "$report"
+          fi
+          {
+            echo
+            echo '---'
+            echo "Full run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } >> "$report"
+          head -c 60000 "$report" > "$report.trim" && mv "$report.trim" "$report"
+
+          pr_number="$(gh pr list --head "$GITHUB_REF_NAME" --state open --json number --jq '.[0].number' 2>/dev/null || true)"
+          if [[ -z "$pr_number" || "$pr_number" == "null" ]]; then
+            echo 'No open pull request found for this branch; report not posted.'
+            exit 0
+          fi
+          marker='<!-- oss-cxf4-ci-report -->'
+          existing="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr_number/comments" --jq "[.[] | select(.body | startswith(\"$marker\")) | .id] | first" 2>/dev/null || true)"
+          body="$(cat "$report")"
+          if [[ -n "$existing" && "$existing" != "null" ]]; then
+            if gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null 2>&1; then
+              echo "Updated OSS report comment $existing on PR #$pr_number"
+            else
+              echo 'Failed to update the OSS report comment.'
+            fi
+          else
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$pr_number/comments" -f body="$body" >/dev/null 2>&1; then
+              echo "Created OSS report comment on PR #$pr_number"
+            else
+              echo 'Failed to create the OSS report comment.'
+            fi
+          fi
