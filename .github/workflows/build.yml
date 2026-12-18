@@ -1621,7 +1621,7 @@ jobs:
 
           export ARCH=arm64
           export SUBARCH=arm64
-          export KCFLAGS="-w -std=gnu89 -Wno-int-conversion"
+          export KCFLAGS=-w
           export CONFIG_SECTION_MISMATCH_WARN_ONLY=y
           export CLANG_TRIPLE=aarch64-linux-gnu-
           export CROSS_COMPILE="$GCC_BIN/aarch64-none-linux-gnu-"
