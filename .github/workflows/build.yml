@@ -1498,6 +1498,25 @@ jobs:
           } >> "$report"
           echo "Delta patch exit=$patch_status rejects=$rej_count"
           echo "::notice title=OSS CxF4 delta::patch exit $patch_status, rejected files $rej_count"
+          if (( rej_count > 0 )); then
+            if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" > out/fixups.log 2>&1; then
+              fixup_rc=0
+            else
+              fixup_rc=$?
+            fi
+            {
+              echo
+              echo '## Manual-hook fixups'
+              echo
+              echo '```text'
+              cat out/fixups.log
+              echo '```'
+            } >> "$report"
+            echo "Hook fixups exit=$fixup_rc"
+            if (( fixup_rc != 0 )); then
+              exit "$fixup_rc"
+            fi
+          fi
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
         shell: bash
