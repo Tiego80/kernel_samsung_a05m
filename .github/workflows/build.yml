@@ -1438,6 +1438,31 @@ jobs:
             echo "OSS defconfig: $OSS_DEFCONFIG"
           } > out/oss-source-info.txt
 
+          if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
+            base_docs="$(find "$RUNNER_TEMP/oss-cxf4" -maxdepth 3 \( -iname 'kernel.txt' -o -iname '*.tar.gz' \) | head -n 10 || true)"
+            if [[ -n "$base_docs" ]]; then
+              {
+                echo
+                echo '### Base tarball Kernel.txt / nested archives'
+                echo '```text'
+                echo "$base_docs"
+                echo '```'
+              } >> "$report"
+              while IFS= read -r kt; do
+                if [[ -f "$kt" ]]; then
+                  {
+                    echo
+                    echo "### Instructions: \`$kt\`"
+                    echo
+                    echo '```text'
+                    head -n 60 "$kt"
+                    echo '```'
+                  } >> "$report"
+                fi
+              done < <(find "$RUNNER_TEMP/oss-cxf4" -maxdepth 3 -iname 'kernel.txt' | head -n 5)
+            fi
+          fi
+
       - name: Apply official A055FXXS5CXF4 kernel update overlay
         if: env.OSS_WIFI_BT_FIX == 'true'
         shell: bash
@@ -1478,15 +1503,18 @@ jobs:
           fi
 
           OV="$RUNNER_TEMP/cxf4-overlay"
+          if [[ -d "$OV/Kernel" && ! -e "$OV/Makefile" ]]; then
+            OV="$OV/Kernel"
+          fi
           shopt -s nullglob
           top=("$OV"/*)
           shopt -u nullglob
           if (( ${#top[@]} == 1 )) && [[ -d "${top[0]}" ]]; then
             OV="${top[0]}"
           fi
-          if [[ ! -e "$OV/Makefile" && ! -d "$OV/arch" && -z "$(find "$OV" -maxdepth 3 -iname 'kernel.txt' -print -quit)" ]]; then
-            listing="$(find "$RUNNER_TEMP/cxf4-overlay" -maxdepth 3 | head -n 60 | tr '\n' ' ')"
-            fail_overlay "Unexpected A055FXXS5CXF4_Kernel.tar.gz layout (no Makefile/arch/Kernel.txt found). Entries: $listing"
+          if [[ -z "$(find "$OV" -type f -print -quit)" ]]; then
+            listing="$(find "$RUNNER_TEMP/cxf4-overlay" -maxdepth 4 | head -n 60 | tr '\n' ' ')"
+            fail_overlay "A055FXXS5CXF4_Kernel.tar.gz contains no files after layout detection. Entries: $listing"
           fi
 
           {
@@ -1494,11 +1522,11 @@ jobs:
             echo '## Official A055FXXS5CXF4 kernel update overlay'
             echo
             echo "- Asset: \`A055FXXS5CXF4_Kernel.tar.gz\` ($overlay_size bytes, sha256 \`$overlay_sha\`)"
-            echo '- Samsung Kernel.txt procedure: extract the base OSS kernel, then overlay/update with this tarball.'
+            echo '- Samsung Kernel.txt procedure: extract the base OSS kernel, then overlay/update with this tarball (partial update payload, rooted at Kernel/).'
             echo
-            echo 'Overlay listing (first 80 entries):'
+            echo 'Overlay files (first 80, relative to detected root):'
             echo '```text'
-            find "$OV" -maxdepth 3 | head -n 80
+            find "$OV" -type f | head -n 80 | sed "s|^$OV/||"
             echo '```'
           } >> "$report"
 
@@ -1511,7 +1539,7 @@ jobs:
               head -n 60 "$kt"
               echo '```'
             } >> "$report"
-          done < <(find "$OV" -maxdepth 3 -iname 'kernel.txt' | head -n 5)
+          done < <(find "$RUNNER_TEMP/cxf4-overlay" -iname 'kernel.txt' | head -n 5)
 
           updated=0
           added=0
