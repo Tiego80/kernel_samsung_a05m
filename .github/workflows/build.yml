@@ -2230,6 +2230,28 @@ jobs:
                   print(rel + ': static_assert -> _Static_assert (4.19 has no static_assert macro)')
               else:
                   print(rel + ': no unguarded static_assert found')
+
+          # Headers that only exist on newer kernels and are unused on the
+          # 4.19 code paths (their symbols are never referenced there).
+          drops = (
+              ('kernel/feature/sucompat.c', '#include <linux/pgtable.h>'),
+              ('kernel/infra/su_mount_ns.c', '#include <uapi/linux/mount.h>'),
+          )
+          for rel, line in drops:
+              p = finasu / rel
+              txt = p.read_text()
+              if line in txt:
+                  p.write_text(txt.replace(line + '\n', '', 1))
+                  print(rel + ': dropped ' + line + ' (header absent on 4.19, include unused)')
+              else:
+                  print(rel + ': ' + line + ' not present')
+
+          # linux/minmax.h appeared in 5.3; min() lives in linux/kernel.h on 4.19
+          p = finasu / 'kernel/sulog/event.c'
+          txt = p.read_text()
+          if '#include <linux/minmax.h>' in txt:
+              p.write_text(txt.replace('#include <linux/minmax.h>', '#include <linux/kernel.h>', 1))
+              print('sulog/event.c: minmax.h -> kernel.h (min() provider on 4.19)')
           PYEOF
           {
             echo
