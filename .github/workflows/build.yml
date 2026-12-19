@@ -2510,32 +2510,96 @@ jobs:
           p.write_text(txt)
           print('rules.c: handle_sepolicy -> in-place batch under policy_rwlock')
 
-          # selinux/sepolicy.c: dup/destroy target struct selinux_policy (5.x+);
-          # stub them (nothing calls them after the port) and make every
-          # remaining allocation GFP_ATOMIC for the write_lock region.
+          # selinux/sepolicy.c: FinaSU's helpers target modern policydb
+          # internals (avtab without flex_array, filename_trans_key redesign,
+          # type_val_to_struct layout) and do not compile on 4.19. Swap in
+          # KernelSU-Next legacy's sepolicy layer - the exact sources proven
+          # green on this tree - then graft FinaSU's SUSFS registration hooks
+          # back on top (type registration + avd-by-type re-apply).
+          import shutil as _sh
+          import subprocess as _sp
+          ksun_ref = Path(os.environ.get('RUNNER_TEMP', '/tmp')) / 'ksun_ref'
+          if not (ksun_ref / '.git').exists():
+              _sp.run(['git', 'clone', '--filter=blob:none', '--no-checkout',
+                       'https://github.com/KernelSU-Next/KernelSU-Next.git', str(ksun_ref)],
+                      check=True, capture_output=True)
+          _sp.run(['git', '-C', str(ksun_ref), 'fetch', '--quiet', '--depth=1', 'origin',
+                   'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'], check=True, capture_output=True)
+          _sp.run(['git', '-C', str(ksun_ref), 'checkout', '--quiet', '--force', '--detach',
+                   'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'], check=True, capture_output=True)
+          ksun_sha = _sp.run(['git', '-C', str(ksun_ref), 'rev-parse', 'HEAD'],
+                             check=True, capture_output=True, text=True).stdout.strip()
+          if ksun_sha != 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a':
+              raise SystemExit('ksun ref checkout mismatch: ' + ksun_sha)
+          for rel in ('kernel/selinux/sepolicy.c', 'kernel/selinux/sepolicy.h',
+                      'kernel/compat/kernel_compat.h', 'kernel/compat/kernel_compat.c'):
+              src = ksun_ref / rel
+              if not src.exists():
+                  raise SystemExit('ksun ref missing ' + rel)
+              dst = finasu / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              _sh.copyfile(src, dst)
+          print('sepolicy/compat: swapped to KernelSU-Next legacy e5f5ec99 (4.19-proven)')
+          p = finasu / 'kernel/Kbuild'
+          t = p.read_text()
+          if 'compat/kernel_compat.o' not in t:
+              a = 'kernelsu-objs += feature/sucompat.o'
+              if a not in t:
+                  raise SystemExit('Kbuild sucompat anchor missing')
+              t = t.replace(a, 'kernelsu-objs += compat/kernel_compat.o\n' + a, 1)
+              p.write_text(t)
+              print('Kbuild: added compat/kernel_compat.o')
           p = finasu / 'kernel/selinux/sepolicy.c'
-          txt = p.read_text()
-          idx = txt.index('void ksu_destroy_sepolicy(struct selinux_policy *pol)')
-          txt = txt[:idx] + (
-              'void ksu_destroy_sepolicy(struct selinux_policy *pol)\n'
-              '{\n'
-              '}\n'
-              '\n'
-              'struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)\n'
-              '{\n'
-              '    return NULL;\n'
-              '}\n')
-          print('sepolicy.c: stubbed ksu_destroy/ksu_dup_sepolicy (no policy copies on 4.19)')
-          marker = '#define KSU_SEPOL_GFP'
-          if marker not in txt:
-              anchor = '#include "sepolicy.h"'
-              if anchor not in txt:
-                  anchor = '#include "selinux.h"'
-              txt = txt.replace(anchor, anchor + '\n\n/* 4.19: live policydb edits run under policy_rwlock; sleeping forbidden. */\n#define KSU_SEPOL_GFP GFP_ATOMIC', 1)
-              n = txt.count('GFP_KERNEL')
-              txt = txt.replace('GFP_KERNEL', 'KSU_SEPOL_GFP')
-              print('sepolicy.c: %d GFP_KERNEL -> KSU_SEPOL_GFP (GFP_ATOMIC under rwlock)' % n)
-          p.write_text(txt)
+          t = p.read_text()
+          if 'susfs_add_sus_type' not in t:
+              ex = ('#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION\n'
+                    'extern int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 type, u32 orig_avd_allowed);\n'
+                    'extern int susfs_add_sus_type(const char *secctx, u32 type_value);\n'
+                    '#endif\n\n')
+              a = '#include "sepolicy.h"'
+              if a not in t:
+                  raise SystemExit('sepolicy include anchor missing')
+              t = t.replace(a, ex + a, 1)
+              g1o = ('            node = get_avtab_node(db, &key, NULL);\n'
+                     '            if (!node)\n'
+                     '                return false;\n'
+                     '        }\n'
+                     '\n'
+                     '        if (invert) {')
+              g1n = ('            node = get_avtab_node(db, &key, NULL);\n'
+                     '            if (!node)\n'
+                     '                return false;\n'
+                     '        }\n'
+                     '\n'
+                     '#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION\n'
+                     '        if (effect == AVTAB_ALLOWED)\n'
+                     '            susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);\n'
+                     '#endif\n'
+                     '        if (invert) {')
+              if g1o not in t:
+                  raise SystemExit('susfs avd graft anchor missing')
+              t = t.replace(g1o, g1n, 1)
+              g2o = ('\tint i;\n'
+                     '\tfor (i = 0; i < db->p_roles.nprim; ++i) {\n'
+                     '\t\tebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);\n'
+                     '\t}\n'
+                     '\treturn true;\n'
+                     '#endif\n}')
+              g2n = ('\tint i;\n'
+                     '\tfor (i = 0; i < db->p_roles.nprim; ++i) {\n'
+                     '\t\tebitmap_set_bit(&db->role_val_to_struct[i]->types, value - 1, 1);\n'
+                     '\t}\n'
+                     '\n'
+                     '#ifdef KSU_SUSFS_HAS_TYPE_REGISTRATION\n'
+                     '\tsusfs_add_sus_type(type_name, type->value);\n'
+                     '#endif\n'
+                     '\treturn true;\n'
+                     '#endif\n}')
+              if g2o not in t:
+                  raise SystemExit('susfs type graft anchor missing')
+              t = t.replace(g2o, g2n, 1)
+              p.write_text(t)
+              print('sepolicy.c: grafted FinaSU SUSFS type/avd registration hooks')
 
           # feature/selinux_hide.c: FinaSU's hide needs struct selinux_policy +
           # the *_with_policy() query APIs, none of which exist on 4.19.
