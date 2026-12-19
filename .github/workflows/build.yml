@@ -2311,6 +2311,29 @@ jobs:
               raise SystemExit('pkg_observer.c: 4.19 port incomplete; refusing to build')
           p.write_text(txt)
 
+          # TWA_RESUME (task_work enum) arrived long after 4.19, where
+          # task_work_add() takes a bool "resume" argument instead. Rewrite
+          # every remaining site in the tree in one pass.
+          for rel in ('kernel/manager/dynamic_manager.c', 'kernel/policy/allowlist.c',
+                      'kernel/supercall/supercall.c', 'kernel/manager/pkg_observer.c'):
+              p = finasu / rel
+              if not p.exists():
+                  print(rel + ': not present')
+                  continue
+              t = p.read_text()
+              if 'TWA_RESUME' in t:
+                  p.write_text(t.replace(', TWA_RESUME)', ', true)'))
+                  print(rel + ': TWA_RESUME -> true (4.19 task_work_add takes bool resume)')
+          left = []
+          for p in finasu.rglob('*.c'):
+              if 'TWA_RESUME' in p.read_text():
+                  left.append(str(p))
+          for p in finasu.rglob('*.h'):
+              if 'TWA_RESUME' in p.read_text():
+                  left.append(str(p))
+          if left:
+              raise SystemExit('TWA_RESUME still present: ' + ', '.join(left))
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
