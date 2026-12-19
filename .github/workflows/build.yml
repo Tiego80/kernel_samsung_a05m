@@ -2271,6 +2271,46 @@ jobs:
                   'void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr) { }\n')
               print('infra/seccomp_cache.c: stubbed (4.19 has no seccomp action_cache; live-filter writes unsafe)')
 
+          # manager/pkg_observer.c: port the two 4.19 API deltas --
+          # task_work_add's third arg is bool (TWA_RESUME arrived later) and
+          # fsnotify_ops uses handle_event() with the pre-6.x signature.
+          p = finasu / 'kernel/manager/pkg_observer.c'
+          txt = p.read_text()
+          if 'task_work_add(current, cb, TWA_RESUME)' in txt:
+              txt = txt.replace('task_work_add(current, cb, TWA_RESUME)', 'task_work_add(current, cb, true)', 1)
+              print('pkg_observer.c: TWA_RESUME -> true (4.19 task_work_add takes bool resume)')
+          if '#include <linux/string.h>' not in txt and '#include <linux/rculist.h>' in txt:
+              txt = txt.replace('#include <linux/rculist.h>', '#include <linux/rculist.h>\n#include <linux/string.h>', 1)
+              print('pkg_observer.c: added linux/string.h for strlen')
+          if 'static int ksu_handle_inode_event(' in txt:
+              i = txt.index('static int ksu_handle_inode_event(')
+              j = txt.index('static void ksu_free_mark', i)
+              new_h = (
+                  'static int ksu_handle_event(struct fsnotify_group *group, struct inode *inode, u32 mask,\n'
+                  '                               const void *data, int data_type,\n'
+                  '                               const unsigned char *file_name, u32 cookie,\n'
+                  '                               struct fsnotify_iter_info *iter_info)\n'
+                  '{\n'
+                  '    if (!file_name)\n'
+                  '        return 0;\n'
+                  '    if (mask & FS_ISDIR)\n'
+                  '        return 0;\n'
+                  '    if (strlen((const char *)file_name) == 13 && !memcmp(file_name, "packages.list", 13)) {\n'
+                  '        pr_info("packages.list detected: %d\\n", mask);\n'
+                  '        ksu_defer_track_throne();\n'
+                  '    }\n'
+                  '    return 0;\n'
+                  '}\n'
+                  '\n')
+              txt = txt[:i] + new_h + txt[j:]
+              print('pkg_observer.c: ksu_handle_inode_event -> 4.19 handle_event signature')
+          if '.handle_inode_event = ksu_handle_inode_event,' in txt:
+              txt = txt.replace('.handle_inode_event = ksu_handle_inode_event,', '.handle_event = ksu_handle_event,', 1)
+              print('pkg_observer.c: ops designator -> handle_event')
+          if '.handle_event = ksu_handle_event,' not in txt or 'TWA_RESUME' in txt:
+              raise SystemExit('pkg_observer.c: 4.19 port incomplete; refusing to build')
+          p.write_text(txt)
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
