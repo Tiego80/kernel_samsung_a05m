@@ -2344,6 +2344,20 @@ jobs:
                   p.write_text(new_t)
                   print(str(p.relative_to(finasu)) + ': fallthrough; -> ; (macro is 5.4+)')
 
+          # supercall/dispatch.c: do_set_init_pgrp walks the task list; the
+          # tasklist_lock/init_task/task_pgrp declarations live in
+          # linux/sched/signal.h on 4.19 and change_pid in linux/pid.h, and
+          # this file did not pull them in transitively.
+          p = finasu / 'kernel/supercall/dispatch.c'
+          txt = p.read_text()
+          if 'linux/sched/signal.h' not in txt:
+              anchor = '#include <linux/thread_info.h>'
+              if anchor not in txt:
+                  raise SystemExit('dispatch.c include anchor missing')
+              txt = txt.replace(anchor, anchor + '\n#include <linux/sched/signal.h>\n#include <linux/pid.h>', 1)
+              p.write_text(txt)
+              print('supercall/dispatch.c: added sched/signal.h + pid.h for tasklist_lock/init_task/change_pid')
+
           # selinux/rules.c: port from the RCU policy-swap model (5.x+) to the
           # Linux 4.19 in-place model proven by KernelSU-Next legacy on this
           # tree: edit selinux_state.ss->policydb directly under
