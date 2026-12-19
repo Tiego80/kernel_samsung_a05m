@@ -2344,6 +2344,36 @@ jobs:
                   p.write_text(new_t)
                   print(str(p.relative_to(finasu)) + ': fallthrough; -> ; (macro is 5.4+)')
 
+          # preinit/runner (userspace nolibc): arm64 on 4.19 has neither
+          # __NR_vfork nor clone3, and the uapi linux/mount.h header does
+          # not exist in this tree. The runner only calls fork(), and its
+          # sys_mount wrapper needs nothing from linux/mount.h.
+          p = finasu / 'kernel/preinit/runner/nolibc/sys.h'
+          t = p.read_text()
+          a = '#else\n\t/*\n\t * clone() could be used but has different argument orders per'
+          b = 'return my_syscall2(__NR_clone3, &args, sizeof(args));'
+          if a in t and b in t:
+              i = t.index(a)
+              j = t.index(b, i) + len(b)
+              t = (t[:i] +
+                   '#else\n'
+                   '\t/* arm64 has neither __NR_vfork nor clone3 on Linux 4.19;\n'
+                   '\t * the preinit runner only calls fork(), so fall back to it. */\n'
+                   '\treturn sys_fork();' +
+                   t[j:])
+              p.write_text(t)
+              print('nolibc/sys.h: sys_vfork -> sys_fork fallback (no clone3 on 4.19 arm64)')
+          elif b in t:
+              print('nolibc/sys.h: clone3 already rewritten')
+          else:
+              raise SystemExit('nolibc/sys.h vfork block not found; refusing to build')
+          p = finasu / 'kernel/preinit/runner/nolibc/sys/mount.h'
+          t = p.read_text()
+          if '#include <linux/mount.h>' in t:
+              t = t.replace('#include <linux/mount.h>\n', '', 1)
+              p.write_text(t)
+              print('nolibc/sys/mount.h: dropped linux/mount.h (absent on this 4.19 tree)')
+
           # supercall/dispatch.c: do_set_init_pgrp walks the task list; the
           # tasklist_lock/init_task/task_pgrp declarations live in
           # linux/sched/signal.h on 4.19 and change_pid in linux/pid.h, and
