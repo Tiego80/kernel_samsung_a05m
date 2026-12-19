@@ -707,9 +707,15 @@ def fix_stat_bakasu(root):
         removed += 1
     if removed:
         print('fs/stat.c: removed %d KSUN user-pointer ksu_handle_stat block(s)' % removed)
-    vfs_anchor = 'int vfs_statx(int dfd, const char __user *filename, int flags,\n'
+    # Decl must precede the FIRST use (vfs_statx_fd at ~line 176, which sits
+    # above vfs_statx) or clang reports implicit-declaration/void-type errors.
+    vfs_anchor = (
+        'int vfs_statx_fd(unsigned int fd, struct kstat *stat,\n'
+        '\t\t u32 request_mask, unsigned int query_flags)\n'
+        '{\n'
+    )
     if text.count(vfs_anchor) != 1:
-        raise SystemExit('fs/stat.c: vfs_statx anchor missing or not unique (%d)'
+        raise SystemExit('fs/stat.c: vfs_statx_fd anchor missing or not unique (%d)'
                          % text.count(vfs_anchor))
     decl = (
         '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
@@ -808,6 +814,60 @@ def fix_reboot_bakasu(root):
         raise SystemExit('kernel/reboot.c: ksu_handle_sys_reboot call site not found')
 
 
+def fix_setresuid_bakasu(root):
+    """Wire ksu_handle_setresuid into __sys_setresuid per BakaSU
+    manual-integrate (4.18+ variant; 4.19 uses __sys_setresuid, not the
+    SYSCALL_DEFINE3 path). The delta never carried this hook (production
+    KSUN legacy did not need it), but inline_hook_check requires the symbol
+    text in kernel/sys.c. Guarded by CONFIG_KSU so it is active in
+    SUSFS-Inline mode; the handler self-gates internally."""
+    path = root + '/kernel/sys.c'
+    if not os.path.exists(path):
+        print('kernel/sys.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_setresuid(' in text:
+        print('kernel/sys.c: ksu_handle_setresuid already present, skipping')
+        return
+    extern_anchor = (
+        '/*\n'
+        ' * This function implements a generic ability to update ruid, euid,\n'
+        ' * and suid.  This allows you to implement the 4.4 compatible seteuid().\n'
+        ' */\n'
+        'long __sys_setresuid(uid_t ruid, uid_t euid, uid_t suid)\n'
+    )
+    if text.count(extern_anchor) != 1:
+        raise SystemExit('kernel/sys.c: __sys_setresuid comment anchor missing or not unique (%d)'
+                         % text.count(extern_anchor))
+    extern_new = (
+        '#if defined(CONFIG_KSU)\n'
+        'extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);\n'
+        '#endif\n'
+        '\n' + extern_anchor
+    )
+    text = text.replace(extern_anchor, extern_new, 1)
+    call_anchor = (
+        '\tkuid_t kruid, keuid, ksuid;\n'
+        '\n'
+        '\tkruid = make_kuid(ns, ruid);\n'
+    )
+    if text.count(call_anchor) != 1:
+        raise SystemExit('kernel/sys.c: setresuid call anchor missing or not unique (%d)'
+                         % text.count(call_anchor))
+    call_new = (
+        '\tkuid_t kruid, keuid, ksuid;\n'
+        '\n'
+        '#if defined(CONFIG_KSU)\n'
+        '\t(void)ksu_handle_setresuid(ruid, euid, suid);\n'
+        '#endif\n'
+        '\n'
+        '\tkruid = make_kuid(ns, ruid);\n'
+    )
+    text = text.replace(call_anchor, call_new, 1)
+    save(path, text.split('\n'))
+    print('kernel/sys.c: BakaSU ksu_handle_setresuid wired in __sys_setresuid (CONFIG_KSU guard)')
+
+
 def expose_filename_lookup(root):
     """filename_lookup() is static in fs/namei.c; the SUSFS-mode stat/faccessat
     call sites in fs/stat.c and fs/open.c need it to walk the same struct
@@ -898,6 +958,7 @@ def main():
         fix_read_write_bakasu(root)
         fix_stat_bakasu(root)
         fix_reboot_bakasu(root)
+        fix_setresuid_bakasu(root)
         fix_input_bakasu(root)
         expose_filename_lookup(root)
     else:
