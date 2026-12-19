@@ -1851,6 +1851,37 @@ jobs:
             echo "::error title=OSS CxF4 BakaSU::KernelSU-Next tree present in a BakaSU build"
             exit 1
           fi
+          # Compat shim: BakaSU's supercall dispatch.c carries an UNGUARDED
+          # `case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING` calling
+          # susfs_set_avc_log_spoofing(), but SUSFS v2.4.0 compiles that
+          # function only under CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING -- an
+          # option BakaSU's Kconfig does not provide (their Kconfig has no
+          # KSU_SUSFS_AVC_LOG_SPOOFING entry), so the reference is an
+          # undefined symbol at link. Guard the case to match v2.4.0's
+          # gating; the feature stays off, exactly as documented below.
+          python3 - <<'PYEOF'
+          import os
+          from pathlib import Path
+          p = Path(os.environ['BAKASU_DIR']) / 'kernel/supercall/dispatch.c'
+          t = p.read_text()
+          old = ("    case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING: {\n"
+                 "        susfs_set_avc_log_spoofing(arg);\n"
+                 "        return 0;\n"
+                 "    }\n")
+          new = ("#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING\n"
+                 "    case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING: {\n"
+                 "        susfs_set_avc_log_spoofing(arg);\n"
+                 "        return 0;\n"
+                 "    }\n"
+                 "#endif /* CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING */\n")
+          if old in t:
+              p.write_text(t.replace(old, new, 1))
+              print('dispatch.c: guarded CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case (SUSFS v2.4.0 compat)')
+          elif 'ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING' in t and 'CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING' in t:
+              print('dispatch.c: AVC case already guarded')
+          else:
+              print('dispatch.c: AVC case pattern not found; leaving source unchanged')
+          PYEOF
           {
             echo
             echo '## BakaSU + SUSFS v2.4.0 integration'
@@ -1858,9 +1889,10 @@ jobs:
             echo "- BakaSU: master pin $pin_sha (2026-11-22; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; master (pre-susfs-sync point) chosen for 4.19+v2.4.0 compatibility: tag v4.1.0 lacks the LINUX_VERSION_CODE >= 5.0 guard around MODULE_IMPORT_NS and does not compile on 4.19, while newer master 963810b7 includes commit 0799a678 (2026-11-22 'sync with latest susfs') whose supercall dispatch requires CMD_SUSFS_SET_SUS_PATH_UID_FILTER/susfs_set_sus_path_uid_filter -- kernel-side symbols newer than the pinned SUSFS v2.4.0)"
             echo '- Recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (BakaSU project release v4.2.0-rc3, latest manager build; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
-            echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice). Manual call sites wired per bakasu.org manual-integrate with guards relaxed to CONFIG_KSU; CONFIG_KSU_MANUAL_HOOK is the config-level fallback if inline fails to boot (SUSFS features would then be unavailable)'
+            echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU)'
             echo '- BakaSU-mode delta exclusions (46 -> 31 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kallsyms.c (hide-v8 list), scripts/kernelsu/* (KSUN setup assets)'
-            echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig (documented)'
+            echo '- Compat shim: dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while SUSFS v2.4.0 gates susfs_set_avc_log_spoofing behind it) so the vmlinux link resolves'
+            echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
           } >> "$report"
 
       - name: Configure and build OSS Image
