@@ -2213,6 +2213,23 @@ jobs:
               print('init.c: MODULE_IMPORT_NS guarded (Linux 4.19 has no such macro; needed below 5.4)')
           else:
               raise SystemExit('init.c: MODULE_IMPORT_NS site not found; refusing to build')
+
+          # Linux 4.19 has no static_assert() macro (added upstream later);
+          # rewrite to _Static_assert, which this tree already uses
+          # (android_kabi.h) and which build_bug.h keeps genksyms-safe.
+          import re as _re
+          for rel in ('kernel/feature/netisolate.c', 'kernel/feature/uts_view.c', 'kernel/include/util.h'):
+              p = finasu / rel
+              if not p.exists():
+                  print(rel + ': not present')
+                  continue
+              txt = p.read_text()
+              new_txt = _re.sub(r'(?<![A-Za-z0-9_])static_assert\(', '_Static_assert(', txt)
+              if new_txt != txt:
+                  p.write_text(new_txt)
+                  print(rel + ': static_assert -> _Static_assert (4.19 has no static_assert macro)')
+              else:
+                  print(rel + ': no unguarded static_assert found')
           PYEOF
           {
             echo
