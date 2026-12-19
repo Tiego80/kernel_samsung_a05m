@@ -1687,7 +1687,7 @@ jobs:
           fi
           if [ "${OSS_BAKASU:-false}" = "true" ]; then
             filtered="$GITHUB_WORKSPACE/out/kernel-delta-bakasu.patch"
-            awk -v excl='security/selinux/ include/linux/ksu_selinux_hide.h fs/exec.c scripts/kernelsu/ scripts/kallsyms.c' '
+            awk -v excl='security/selinux/ include/linux/ksu_selinux_hide.h fs/exec.c scripts/kernelsu/' '
               BEGIN { n = split(excl, e, " "); keep = 1 }
               /^diff --git / {
                 p = $0
@@ -1890,7 +1890,7 @@ jobs:
             echo '- Recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (BakaSU project release v4.2.0-rc3, latest manager build; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
             echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU)'
-            echo '- BakaSU-mode delta exclusions (46 -> 31 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kallsyms.c (hide-v8 list), scripts/kernelsu/* (KSUN setup assets)'
+            echo '- BakaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support; its ksu_selinux_hide_* name-list entries are inert strings in this build)'
             echo '- Compat shim: dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while SUSFS v2.4.0 gates susfs_set_avc_log_spoofing behind it) so the vmlinux link resolves'
             echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
           } >> "$report"
