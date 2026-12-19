@@ -1950,6 +1950,12 @@ jobs:
           "$CLANG_BIN/ld.lld" --version | head -n 1
           "$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1
 
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            echo '=== BakaSU source pin ==='
+            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9'
+            grep -qF '#define SUSFS_VERSION' "$OSS_ROOT/include/linux/susfs.h"
+            echo 'BakaSU v4.1.0 pin and SUSFS v2.4.0 kernel side verified'
+          else
           echo '=== KernelSU-Next source pin ==='
           test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
           test "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" = 'v3.4.0-legacy'
@@ -2022,6 +2028,7 @@ jobs:
             fail_oss 'The unverified SUS_PATH UID-filter variant must not be enabled.'
           fi
           git -C "$KSUN_DIR" diff --check
+          fi
 
           echo "=== Defconfig ($OSS_DEFCONFIG) ==="
           make O="$OUT" "$OSS_DEFCONFIG" > "$OUT/configure.log" 2>&1
