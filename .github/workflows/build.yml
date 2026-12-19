@@ -2702,6 +2702,126 @@ jobs:
               '}\n')
           print('feature/selinux_hide.c: replaced with inert 4.19 stub (upstream hide needs 5.x APIs)')
 
+          # ---- 4.19 link-time API gaps (vmlinux undefined symbols) ----
+          # copy_to_kernel_nofault (5.3+) -> probe_kernel_write on 4.19
+          p = finasu / 'kernel/hook/arm64/patch_memory.c'
+          t = p.read_text()
+          if 'copy_to_kernel_nofault' in t and '#define copy_to_kernel_nofault' not in t:
+              a = '#include "asm-generic/fixmap.h"'
+              if a not in t:
+                  raise SystemExit('patch_memory.c include anchor missing')
+              t = t.replace(a, a + '\n\n/* Linux 4.19: copy_to_kernel_nofault() arrived in 5.3;\n'
+                               ' * probe_kernel_write() has the same (0 = ok) contract. */\n'
+                               '#define copy_to_kernel_nofault probe_kernel_write', 1)
+              p.write_text(t)
+              print('arm64/patch_memory.c: copy_to_kernel_nofault -> probe_kernel_write')
+
+          # security_inode_init_security_anon (5.x+) -> direct SID seeding on 4.19
+          p = finasu / 'kernel/infra/file_wrapper.c'
+          t = p.read_text()
+          if '#include <linux/errno.h>' not in t:
+              a0 = '#include <linux/gfp.h>'
+              if a0 not in t:
+                  raise SystemExit('file_wrapper first include missing')
+              t = t.replace(a0, a0 + '\n#include <linux/errno.h>', 1)
+          if 'security_inode_init_security_anon(inode, &qname, context_inode)' in t:
+              a = 'static struct inode *ksu_anon_inode_make_secure_inode(const char *name, const struct inode *context_inode)'
+              if a not in t:
+                  raise SystemExit('file_wrapper make_secure_inode anchor missing')
+              compat_fn = (
+                  '/* Linux 4.19 has no security_inode_init_security_anon(); seed the\n'
+                  ' * wrapper inode with the context inode\'s SID directly, which is what\n'
+                  ' * the 5.x helper does for anon inodes. */\n'
+                  'static int ksu419_anon_inode_init_security(struct inode *inode, const struct qstr *name,\n'
+                  '                                          const struct inode *context_inode)\n'
+                  '{\n'
+                  '    struct inode_security_struct *isec = inode->i_security;\n'
+                  '    struct inode_security_struct *ctx = context_inode->i_security;\n'
+                  '\n'
+                  '    if (!isec || !ctx)\n'
+                  '        return -EACCES;\n'
+                  '    spin_lock(&isec->lock);\n'
+                  '    isec->sclass = SECCLASS_FILE;\n'
+                  '    isec->sid = ctx->sid;\n'
+                  '    isec->initialized = LABEL_INITIALIZED;\n'
+                  '    spin_unlock(&isec->lock);\n'
+                  '    return 0;\n'
+                  '}\n'
+                  '\n')
+              t = t.replace(a, compat_fn + a, 1)
+              t = t.replace('error = security_inode_init_security_anon(inode, &qname, context_inode);',
+                            'error = ksu419_anon_inode_init_security(inode, &qname, context_inode);', 1)
+              p.write_text(t)
+              print('file_wrapper.c: anon inode security init -> 4.19 direct SID seed')
+
+          # put_task_struct: 4.19 keeps it as an inline in sched/task.h, which
+          # these files did not include (implicit extern call at link time).
+          p = finasu / 'kernel/manager/dynamic_manager.c'
+          t = p.read_text()
+          if '#include <linux/sched/task.h>' not in t:
+              a = '#include <linux/sched.h>'
+              if a not in t:
+                  raise SystemExit('dynamic_manager sched anchor missing')
+              t = t.replace(a, a + '\n#include <linux/sched/task.h>', 1)
+              p.write_text(t)
+              print('dynamic_manager.c: added sched/task.h for put_task_struct inline')
+          p = finasu / 'kernel/policy/allowlist.c'
+          t = p.read_text()
+          if '#include <linux/sched/task.h>' not in t:
+              a = '#include <linux/kref.h>'
+              if a not in t:
+                  raise SystemExit('allowlist include anchor missing')
+              t = t.replace(a, a + '\n#include <linux/sched/task.h>', 1)
+              p.write_text(t)
+              print('allowlist.c: added sched/task.h for put_task_struct inline')
+
+          # seccomp_filter_release (5.11+) -> put_seccomp_filter on 4.19
+          p = finasu / 'kernel/policy/app_profile.c'
+          t = p.read_text()
+          if 'void seccomp_filter_release(struct task_struct *tsk);' in t:
+              t = t.replace('void seccomp_filter_release(struct task_struct *tsk);',
+                            '/* Linux 4.19 exposes the same operation as put_seccomp_filter(). */\n'
+                            '#define seccomp_filter_release put_seccomp_filter', 1)
+              p.write_text(t)
+              print('app_profile.c: seccomp_filter_release -> put_seccomp_filter')
+
+          # selinux_cred()/selinux_inode() accessors: provide local equivalents
+          # under our own names so the calls never depend on objsec.h inlines
+          # that the OSS tree may not carry.
+          p = finasu / 'kernel/selinux/selinux.c'
+          t = p.read_text()
+          n = t.count('selinux_cred(')
+          if n:
+              t = t.replace('selinux_cred(', 'ksu419_selinux_cred(')
+              a = '#include "ksu.h"'
+              if a not in t:
+                  raise SystemExit('selinux.c include anchor missing')
+              t = t.replace(a, a + '\n\n/* 4.19 objsec.h-style accessor under a local name. */\n'
+                            'static inline struct task_security_struct *ksu419_selinux_cred(const struct cred *cred)\n'
+                            '{\n'
+                            '    return cred->security;\n'
+                            '}\n', 1)
+              p.write_text(t)
+              print('selinux.c: %d selinux_cred() calls -> local ksu419_selinux_cred()' % n)
+          p = finasu / 'kernel/selinux/inode.c'
+          t = p.read_text()
+          if 'return selinux_inode(inode);' in t:
+              t = t.replace('return selinux_inode(inode);', 'return inode->i_security;', 1)
+              p.write_text(t)
+              print('inode.c: selinux_inode() -> direct i_security access')
+
+          # ksu_dbg: the shared KernelSU-Next sepolicy layer logs through
+          # ksu_dbg(), which FinaSU's klog.h never defined.
+          p = finasu / 'kernel/include/klog.h'
+          t = p.read_text()
+          if 'ksu_dbg' not in t:
+              t = t.rstrip('\n') + ('\n\n/* Compatible with the shared sepolicy layer (KernelSU-Next). */\n'
+                                    '#ifndef ksu_dbg\n'
+                                    '#define ksu_dbg(fmt, ...) pr_info(fmt, ##__VA_ARGS__)\n'
+                                    '#endif\n')
+              p.write_text(t)
+              print('klog.h: defined ksu_dbg() for the shared sepolicy layer')
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
