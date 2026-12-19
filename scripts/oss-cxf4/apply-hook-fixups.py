@@ -1030,6 +1030,138 @@ def fix_exec_nova(root):
     print('fs/exec.c: Nova ksu_handle_execveat/ksu_handle_post_execveat_sucompat wired (su_compat static key gate)')
 
 
+FINASU_EXEC_DECLS = (
+    '#ifdef CONFIG_KSU\n'
+    'extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr,\n'
+    '\t\t\t\tvoid *argv, void *envp, int *flags);\n'
+    'extern int ksu_handle_execveat_sucompat(int *fd,\n'
+    '\t\t\t\tstruct filename **filename_ptr, void *argv,\n'
+    '\t\t\t\tvoid *envp, int *flags);\n'
+    'extern int ksu_handle_post_execveat_sucompat(int *fd,\n'
+    '\t\t\t\tstruct filename **filename_ptr, void *argv_user,\n'
+    '\t\t\t\tvoid *envp_user, int *flags, int *retval);\n'
+    'extern int ksu_setup_preinit_file(struct filename **filename_ptr,\n'
+    '\t\t\t\tstruct user_arg_ptr *argv_user);\n'
+    'extern int ksu_preinit_handle_post_execveat(int *fd,\n'
+    '\t\t\t\tstruct filename **filename_ptr, void *argv_user,\n'
+    '\t\t\t\tvoid *envp_user, int *flags, int *retval,\n'
+    '\t\t\t\tint *preinit_fd);\n'
+    '#endif'
+)
+
+
+def fix_exec_finasu(root):
+    """FinaSU (master/v2.0.6) SUSFS-Inline exec wiring for fs/exec.c,
+    satisfying kernel/tools/check_susfs_inline.sh: ksu_handle_execveat,
+    ksu_handle_execveat_sucompat, ksu_handle_post_execveat_sucompat,
+    ksu_setup_preinit_file and ksu_preinit_handle_post_execveat must all be
+    called from fs/exec.c. The two execveat handlers alias the same FinaSU
+    entry point, so do_execveat_common picks exactly one through argv.is_compat
+    (mirroring the legacy flag block's if/else) instead of running it twice.
+    The preinit pair brackets __do_execve_file: ksu_setup_preinit_file swaps
+    the runner in before the exec; ksu_preinit_handle_post_execveat runs at
+    out_ret before putname so the swapped and original filenames are each
+    freed exactly once. The legacy ksu_execveat_hook block (undefined by
+    FinaSU and rejected by the checker) is removed from the OSS base."""
+    path = root + '/fs/exec.c'
+    if not os.path.exists(path):
+        print('fs/exec.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_setup_preinit_file' in text:
+        print('fs/exec.c: FinaSU exec hooks already present, skipping')
+        return
+
+    if 'ksu_execveat_hook' in text:
+        legacy_externs = (
+            '#ifdef CONFIG_KSU\n'
+            'extern bool ksu_execveat_hook __read_mostly;\n'
+            'extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv,\n'
+            '\t\t\tvoid *envp, int *flags);\n'
+            'extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,\n'
+            '\t\t\t\t void *argv, void *envp, int *flags);\n'
+            '#endif\n')
+        legacy_call = (
+            '#ifdef CONFIG_KSU\n'
+            '\tif (unlikely(ksu_execveat_hook))\n'
+            '\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n'
+            '\telse\n'
+            '\t\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);\n'
+            '#endif\n')
+        if text.count(legacy_externs) != 1 or text.count(legacy_call) != 1:
+            raise SystemExit(
+                'fs/exec.c: legacy ksu_execveat_hook block missing or not unique '
+                '(externs %d, call %d)' % (text.count(legacy_externs),
+                                           text.count(legacy_call)))
+        text = text.replace(legacy_externs, '', 1)
+        text = text.replace(legacy_call, '', 1)
+        print('fs/exec.c: legacy ksu_execveat_hook block removed (FinaSU defines no such flag)')
+    elif 'ksu_handle_execve_ksud' in text:
+        raise SystemExit('fs/exec.c: unexpected KSUN manual exec blocks in the OSS base')
+
+    lines = text.split('\n')
+    anchor_idx = find_startswith(lines, 'static int __do_execve_file(')
+    if anchor_idx < 0:
+        raise SystemExit('fs/exec.c: __do_execve_file not found')
+    insert_before_anchor(lines, anchor_idx, FINASU_EXEC_DECLS)
+    text = '\n'.join(lines)
+
+    common_old = (
+        '{\n'
+        '\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);\n'
+        '}\n')
+    common_new = (
+        '{\n'
+        '#ifdef CONFIG_KSU\n'
+        '#ifdef CONFIG_COMPAT\n'
+        '\tif (argv.is_compat)\n'
+        '\t\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);\n'
+        '\telse\n'
+        '\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n'
+        '#else\n'
+        '\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n'
+        '\tksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);\n'
+        '#endif\n'
+        '\tksu_setup_preinit_file(&filename, &argv);\n'
+        '#endif\n'
+        '\treturn __do_execve_file(fd, filename, argv, envp, flags, NULL);\n'
+        '}\n')
+    if text.count(common_old) != 1:
+        raise SystemExit('fs/exec.c: do_execveat_common body anchor missing or not unique (%d)'
+                         % text.count(common_old))
+    text = text.replace(common_old, common_new, 1)
+
+    post_anchor = (
+        'out_ret:\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n')
+    if text.count(post_anchor) != 1:
+        raise SystemExit('fs/exec.c: out_ret anchor missing or not unique (%d)'
+                         % text.count(post_anchor))
+    post_new = (
+        'out_ret:\n'
+        '#ifdef CONFIG_KSU\n'
+        '\tksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,\n'
+        '\t\t\t\t\t  &flags, &retval);\n'
+        '\tksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp, &flags,\n'
+        '\t\t\t\t\t  &retval, NULL);\n'
+        '#endif\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n')
+    text = text.replace(post_anchor, post_new, 1)
+
+    for name in ('ksu_handle_execveat(', 'ksu_handle_execveat_sucompat(',
+                 'ksu_handle_post_execveat_sucompat(', 'ksu_setup_preinit_file(',
+                 'ksu_preinit_handle_post_execveat('):
+        if name not in text:
+            raise SystemExit('fs/exec.c: FinaSU wiring verification failed, missing ' + name)
+    save(path, text.split('\n'))
+    print('fs/exec.c: FinaSU SUSFS-Inline call sites wired (execveat pair via is_compat, '
+          'preinit handoff/rollback, post handlers at out_ret)')
+
+
 def fix_open_nova(root):
     """SukiSU-Nova SUSFS-Inline faccessat wiring. Same struct filename **
     restructure as fix_open_bakasu, but Nova's SUSFS handler does not check
@@ -1365,21 +1497,33 @@ def fix_input_nova(root):
 def main():
     args = sys.argv[1:]
     if not args or len(args) > 3:
-        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu|nova]')
+        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu|nova|finasu]')
     root = args[0]
     delta_patch = None
     bakasu = False
     nova = False
+    finasu = False
     for a in args[1:]:
         if a == 'bakasu':
             bakasu = True
         elif a == 'nova':
             nova = True
+        elif a == 'finasu':
+            finasu = True
         else:
             delta_patch = a
-    if bakasu and nova:
-        raise SystemExit('bakasu and nova modes are mutually exclusive')
-    if nova:
+    if (bakasu + nova + finasu) > 1:
+        raise SystemExit('bakasu, nova and finasu modes are mutually exclusive')
+    if finasu:
+        fix_exec_finasu(root)
+        fix_open_bakasu(root)
+        fix_read_write_nova(root)
+        fix_stat_bakasu(root)
+        fix_reboot_bakasu(root)
+        fix_setresuid_bakasu(root)
+        fix_input_nova(root)
+        expose_filename_lookup(root)
+    elif nova:
         fix_exec_nova(root)
         fix_open_nova(root)
         fix_read_write_nova(root)
@@ -1411,6 +1555,9 @@ def main():
     elif bakasu:
         relax_manual_guards(root)
         print('bakasu mode: KSUN flag/syscall-entry wiring replaced with SUSFS-Inline call sites')
+    elif finasu:
+        relax_manual_guards(root)
+        print('finasu mode: KSUN flag/syscall-entry wiring replaced with FinaSU SUSFS-Inline call sites (is_compat execveat pair, preinit handoff)')
     print('hook fixups complete')
 
 if __name__ == '__main__':

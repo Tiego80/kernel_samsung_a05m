@@ -33,13 +33,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_finasu:
+        description: "Build the OSS + CXF4 + G85 connectivity tree with FinaSU pin 2021267c (master == tag v2.0.6, non-GKI, SUSFS Inline) + SUSFS v2.4.0 kernel side; KPROBES on (FinaSU Kconfig dep); no KernelSU-Next, no BakaSU, no SukiSU-Nova, no SELinux-hide v8"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -518,7 +523,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -890,7 +895,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1245,7 +1250,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1340,11 +1345,13 @@ jobs:
           OSS_WIFI_BT_FIX_INPUT: ${{ inputs.oss_cxf4_wifi_bt_fix }}
           OSS_BAKASU_INPUT: ${{ inputs.oss_cxf4_bakasu }}
           OSS_NOVA_INPUT: ${{ inputs.oss_cxf4_nova }}
+          OSS_FINASU_INPUT: ${{ inputs.oss_cxf4_finasu }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
           echo "OSS_BAKASU=$OSS_BAKASU_INPUT" >> "$GITHUB_ENV"
           echo "OSS_NOVA=$OSS_NOVA_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_FINASU=$OSS_FINASU_INPUT" >> "$GITHUB_ENV"
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1353,7 +1360,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1692,7 +1699,7 @@ jobs:
             echo 'kernel-delta.patch is missing from the checkout.' >> "$report"
             exit 1
           fi
-          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ]; then
+          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ] || [ "${OSS_FINASU:-false}" = "true" ]; then
             filtered="$GITHUB_WORKSPACE/out/kernel-delta-excluded.patch"
             awk -v excl='security/selinux/ include/linux/ksu_selinux_hide.h fs/exec.c scripts/kernelsu/' '
               BEGIN { n = split(excl, e, " "); keep = 1 }
@@ -1783,6 +1790,9 @@ jobs:
           if [ "${OSS_NOVA:-false}" = "true" ]; then
             fixup_args+=(nova)
           fi
+          if [ "${OSS_FINASU:-false}" = "true" ]; then
+            fixup_args+=(finasu)
+          fi
           if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "${fixup_args[@]}" > out/fixups.log 2>&1; then
             fixup_rc=0
           else
@@ -1803,7 +1813,7 @@ jobs:
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
         shell: bash
-        if: env.OSS_BAKASU != 'true' && env.OSS_NOVA != 'true'
+        if: env.OSS_BAKASU != 'true' && env.OSS_NOVA != 'true' && env.OSS_FINASU != 'true'
         run: |
           set -Eeuo pipefail
           report="$GITHUB_WORKSPACE/oss-report.md"
@@ -2097,6 +2107,116 @@ jobs:
             echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; BakaSU: NOT present; Nova ships its own feature/selinux_hide upstream (kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
           } >> "$report"
 
+      - name: Integrate pinned FinaSU and SUSFS into OSS tree
+        shell: bash
+        if: env.OSS_FINASU == 'true'
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          export FINASU_DIR="$RUNNER_TEMP/finasu"
+          echo "FINASU_DIR=$FINASU_DIR" >> "$GITHUB_ENV"
+          git clone https://github.com/LyraVoid/FinaSU "$FINASU_DIR"
+          git -C "$FINASU_DIR" checkout --detach 2021267c6a532ebe46354cfeb6211baf15919d13
+          pin_sha="$(git -C "$FINASU_DIR" rev-parse HEAD)"
+          expect_sha="2021267c6a532ebe46354cfeb6211baf15919d13"
+          if [[ "$pin_sha" != "$expect_sha" ]]; then
+            echo "::error title=OSS CxF4 FinaSU::FinaSU pin mismatch: got $pin_sha want $expect_sha"
+            exit 1
+          fi
+          if [[ "$(git -C "$FINASU_DIR" describe --tags --abbrev=0)" != "v2.0.6" ]]; then
+            echo "::error title=OSS CxF4 FinaSU::FinaSU pin is not tag v2.0.6"
+            exit 1
+          fi
+          if ! grep -qF '#define SUSFS_VERSION "v2.4.0"' "$OSS_ROOT/include/linux/susfs.h"; then
+            echo "::error title=OSS CxF4 FinaSU::SUSFS kernel side is not exactly v2.4.0"
+            exit 1
+          fi
+          if ! grep -qF 'check_susfs_inline.sh' "$FINASU_DIR/kernel/Kbuild"; then
+            echo "::error title=OSS CxF4 FinaSU::kernel/Kbuild does not run the SUSFS-Inline call-site checker"
+            exit 1
+          fi
+          ln -sfn "$FINASU_DIR/kernel" "$OSS_ROOT/drivers/kernelsu"
+          if ! grep -qE 'obj-\$\(CONFIG_KSU\).*kernelsu' "$OSS_ROOT/drivers/Makefile"; then
+            echo "::error title=OSS CxF4 FinaSU::drivers/Makefile kernelsu wiring missing"
+            exit 1
+          fi
+          if ! grep -qF 'source "drivers/kernelsu/Kconfig"' "$OSS_ROOT/drivers/Kconfig"; then
+            echo "::error title=OSS CxF4 FinaSU::drivers/Kconfig kernelsu source missing"
+            exit 1
+          fi
+          if [[ -e "$OSS_ROOT/KernelSU" ]]; then
+            echo "::error title=OSS CxF4 FinaSU::KernelSU tree present in a FinaSU build"
+            exit 1
+          fi
+          # Compat shim: FinaSU Kconfig lacks KSU_SUSFS_AVC_LOG_SPOOFING while the
+          # pinned SUSFS v2.4.0 gates susfs_set_avc_log_spoofing()/susfs_avc_log_spoof_hit()
+          # behind it and FinaSU's CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case calls it
+          # unconditionally. Add the option (default y) so AVC log spoofing stays
+          # ENABLED. The SUS_PATH UID-filter / parse_sus_path_app_strings shims Nova
+          # needed are asserted absent from FinaSU below.
+          python3 - <<'PYEOF'
+          import os
+          from pathlib import Path
+
+          finasu = Path(os.environ['FINASU_DIR'])
+
+          kp = finasu / 'kernel/Kconfig'
+          t = kp.read_text()
+          if 'config KSU_SUSFS_AVC_LOG_SPOOFING' in t:
+              print('Kconfig: KSU_SUSFS_AVC_LOG_SPOOFING already present')
+          else:
+              lines = t.split('\n')
+              try:
+                  i = lines.index('config KSU_SUSFS_PRIORITY_UID_FILTER')
+              except ValueError:
+                  raise SystemExit('Kconfig: KSU_SUSFS_PRIORITY_UID_FILTER not found; refusing to build')
+              j = i
+              while j < len(lines) and lines[j] != 'endmenu':
+                  j += 1
+              if j >= len(lines):
+                  raise SystemExit('Kconfig: endmenu after PRIORITY_UID_FILTER not found')
+              block = [
+                  '',
+                  'config KSU_SUSFS_AVC_LOG_SPOOFING',
+                  '\tbool "Enable SUSFS AVC log spoofing"',
+                  '\tdepends on KSU_SUSFS',
+                  '\tdefault y',
+                  '\thelp',
+                  '\t  SUSFS v2.4.0 gates susfs_set_avc_log_spoofing()/susfs_avc_log_spoof_hit()',
+                  '\t  behind this option; FinaSU CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING calls it',
+                  '\t  unconditionally, so the option must exist and default to y.',
+              ]
+              lines[j:j] = block
+              kp.write_text('\n'.join(lines))
+              print('Kconfig: added KSU_SUSFS_AVC_LOG_SPOOFING (default y, SUSFS v2.4.0 compat)')
+
+          for rel, needle in (
+                  ('kernel/supercall/supercall.c', 'susfs_set_sus_path_uid_filter'),
+                  ('kernel/manager/pkg_observer.c', 'susfs_parse_sus_path_app_strings')):
+              p = finasu / rel
+              if not p.exists():
+                  print(rel + ': not present')
+                  continue
+              txt = p.read_text()
+              if needle in txt:
+                  raise SystemExit(rel + ': SUSFS >v2.4.0 surface ' + needle + ' present; refusing to build')
+              print(rel + ': ' + needle + ' absent (SUSFS v2.4.0 surface)')
+          PYEOF
+          {
+            echo
+            echo '## FinaSU + SUSFS v2.4.0 integration'
+            echo
+            echo "- FinaSU: pin $pin_sha == tag v2.0.6 (2026-12-16; github.com/LyraVoid/FinaSU; non-GKI built-in driver linked as drivers/kernelsu)"
+            echo '- Recommended manager APK: FinaSU_v2.0.6_33434-release.apk (release v2.0.6, package me.yuki.fina; kernel signature primary slot set at CI time to the FinaSU release manager certificate 0x02cc / 2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458)'
+            echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols, AVC log spoofing)'
+            echo '- Hook mode: CONFIG_KSU_SUSFS=y + CONFIG_KSU_HOOK_SUSFS_INLINE=y (FinaSU SUSFS Inline choice; tracepoint backend off; kernel/Kbuild runs tools/check_susfs_inline.sh at build time against fs/exec.c, fs/open.c, fs/read_write.c, fs/stat.c, drivers/input/input.c, kernel/reboot.c, kernel/sys.c)'
+            echo '- KPROBES: ON - CONFIG_KPROBES=y is a hard Kconfig dependency of FinaSU (config KSU depends on KPROBES && EXT4_FS); SUSFS Inline registers no syscall kprobes (documented deviation from the BakaSU/Nova kprobes-off baseline)'
+            echo '- Call sites wired per FinaSU ABI: execveat/execveat_sucompat selected by argv.is_compat in do_execveat_common (aliases - exactly one run); ksu_setup_preinit_file before __do_execve_file; ksu_handle_post_execveat_sucompat + ksu_preinit_handle_post_execveat at out_ret before putname; struct filename ** faccessat/stat via getname_flags+filename_lookup; 1-arg ksu_handle_sys_read behind ksu_is_init_rc_hook_enabled; ksu_handle_vfs_fstat behind the same key; input behind ksu_is_input_hook_enabled; setresuid/sys_reboot under CONFIG_KSU'
+            echo '- FinaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for FinaSU execveat/preinit), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support)'
+            echo '- Compat shims (FinaSU pin vs pinned SUSFS v2.4.0): kernel/Kconfig gains config KSU_SUSFS_AVC_LOG_SPOOFING (default y) so v2.4.0 AVC log spoofing compiles in and stays ENABLED; SUS_PATH UID-filter / susfs_parse_sus_path_app_strings shims not needed (asserted absent from FinaSU)'
+            echo '- SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU ships its own SELinux layer upstream, kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
+          } >> "$report"
+
       - name: Configure and build OSS Image
         shell: bash
         run: |
@@ -2198,6 +2318,20 @@ jobs:
               fail_oss 'SUSFS >v2.4.0 sus_path parse call still present in the Nova tree.'
             fi
             echo 'SukiSU-Nova pin and SUSFS v2.4.0 kernel side verified'
+          elif [ "${OSS_FINASU:-false}" = "true" ]; then
+            echo '=== FinaSU source pin ==='
+            test "$(git -C "$FINASU_DIR" rev-parse HEAD)" = '2021267c6a532ebe46354cfeb6211baf15919d13'
+            test "$(git -C "$FINASU_DIR" describe --tags --abbrev=0)" = 'v2.0.6'
+            grep -qF '#define SUSFS_VERSION "v2.4.0"' "$OSS_ROOT/include/linux/susfs.h"
+            grep -qF 'config KSU_SUSFS_AVC_LOG_SPOOFING' "$FINASU_DIR/kernel/Kconfig"
+            grep -qF 'check_susfs_inline.sh' "$FINASU_DIR/kernel/Kbuild"
+            if grep -rFq 'susfs_set_sus_path_uid_filter' "$FINASU_DIR/kernel"; then
+              fail_oss 'SUSFS >v2.4.0 sus_path uid filter surface present in the FinaSU tree.'
+            fi
+            if grep -rFq 'susfs_parse_sus_path_app_strings' "$FINASU_DIR/kernel"; then
+              fail_oss 'SUSFS >v2.4.0 sus_path parse surface present in the FinaSU tree.'
+            fi
+            echo 'FinaSU pin and SUSFS v2.4.0 kernel side verified'
           elif [ "${OSS_BAKASU:-false}" = "true" ]; then
             echo '=== BakaSU source pin ==='
             test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '963810b7a14406599ced98b8d64107921b01a951'
@@ -2331,6 +2465,15 @@ jobs:
               --disable KPM \
               --enable KSU_SUSFS_INLINE_HOOK 2>&1 | tee -a "$OUT/configure.log"
           fi
+          if [ "${OSS_FINASU:-false}" = "true" ]; then
+            ./scripts/config --file "$OUT/.config" \
+              --disable KSU_MANUAL_HOOK \
+              --disable KSU_HOOK_TRACEPOINT \
+              --enable KSU_HOOK_SUSFS_INLINE \
+              --enable KPROBES \
+              --enable KRETPROBES \
+              --enable KSU_DYNAMIC_MANAGER 2>&1 | tee -a "$OUT/configure.log"
+          fi
           make O="$OUT" olddefconfig >> "$OUT/configure.log" 2>&1
 
           declare -A kcfg_known_cache=()
@@ -2374,12 +2517,17 @@ jobs:
           }
           require_config 'CONFIG_MODULES=y'
           require_config 'CONFIG_KSU=y'
-          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ]; then
+          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ] || [ "${OSS_FINASU:-false}" = "true" ]; then
             require_config '# CONFIG_KSU_MANUAL_HOOK is not set'
           else
             require_config 'CONFIG_KSU_MANUAL_HOOK=y'
           fi
-          require_config '# CONFIG_KPROBES is not set'
+          if [ "${OSS_FINASU:-false}" = "true" ]; then
+            require_config 'CONFIG_KPROBES=y'
+            require_config 'CONFIG_KRETPROBES=y'
+          else
+            require_config '# CONFIG_KPROBES is not set'
+          fi
           require_config 'CONFIG_KSU_SUSFS=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
@@ -2395,6 +2543,11 @@ jobs:
           if [ "${OSS_NOVA:-false}" = "true" ]; then
             require_config 'CONFIG_KSU_SUSFS_INLINE_HOOK=y'
             require_config '# CONFIG_KPM is not set'
+          fi
+          if [ "${OSS_FINASU:-false}" = "true" ]; then
+            require_config 'CONFIG_KSU_HOOK_SUSFS_INLINE=y'
+            require_config '# CONFIG_KSU_HOOK_TRACEPOINT is not set'
+            require_config 'CONFIG_KSU_DYNAMIC_MANAGER=y'
           fi
           require_config 'CONFIG_DEBUG_KERNEL=y'
           require_config 'CONFIG_KALLSYMS=y'
@@ -2432,7 +2585,7 @@ jobs:
             fail_oss "${#require_violations[@]} config requirement(s) failed (see report)"
           fi
 
-          if grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$|^CONFIG_KPROBES=y$|^CONFIG_KRETPROBES=y$' "$OUT/.config"; then
+          if [ "${OSS_FINASU:-false}" != "true" ] && grep -Eq '^CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)=y$|^CONFIG_KPROBES=y$|^CONFIG_KRETPROBES=y$' "$OUT/.config"; then
             fail_oss 'Only manual KernelSU-Next hooks are allowed in this build.'
           fi
 
@@ -2451,7 +2604,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
@@ -2491,6 +2644,12 @@ jobs:
           fi
 
           echo '=== Build Image ==='
+          extra_make_args=()
+          if [ "${OSS_FINASU:-false}" = "true" ]; then
+            extra_make_args+=(KSU_REQUIRE_PREINIT=1)
+            extra_make_args+=(KSU_EXPECTED_SIZE=0x02cc)
+            extra_make_args+=(KSU_EXPECTED_HASH=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458)
+          fi
           make O="$OUT" -j"$(nproc)" \
             LLVM=1 \
             LLVM_IAS=1 \
@@ -2502,6 +2661,7 @@ jobs:
             OBJDUMP="$CLANG_BIN/llvm-objdump" \
             STRIP="$CLANG_BIN/llvm-strip" \
             READELF="$CLANG_BIN/llvm-readelf" \
+            "${extra_make_args[@]}" \
             KSU_NEXT_MANAGER_SIZE=0x3e6 \
             KSU_NEXT_MANAGER_HASH=79e590113c4c4c0c222978e413a5faa801666957b1212a328e46c00c69821bf7 \
             Image > "$OUT/build.log" 2>&1
@@ -2516,7 +2676,7 @@ jobs:
           require_nonempty_file "$OUT/vmlinux"
 
           image_size="$(stat -c%s "$OUT/arch/arm64/boot/Image")"
-          if [ "${OSS_NOVA:-false}" = "true" ]; then
+          if [ "${OSS_NOVA:-false}" = "true" ] || [ "${OSS_FINASU:-false}" = "true" ]; then
             min_image_size=$((25 * 1024 * 1024))
           else
             min_image_size=$((15 * 1024 * 1024))
@@ -2543,6 +2703,32 @@ jobs:
               ksu_handle_setresuid
               ksu_handle_input_handle_event
               ksu_su_compat_enabled
+              ksu_is_init_rc_hook_enabled
+              ksu_is_input_hook_enabled
+              susfs_init
+              susfs_get_non_sus_mnt_id_from_mnt
+              susfs_enable_log
+              susfs_get_enabled_features
+              susfs_is_priority_uid_filtered
+              susfs_set_priority_uid_filter
+              susfs_set_avc_log_spoofing
+              susfs_avc_log_spoof_hit
+            )
+          elif [ "${OSS_FINASU:-false}" = "true" ]; then
+            required_symbols=(
+              kernelsu_init
+              ksu_handle_execveat
+              ksu_handle_execveat_sucompat
+              ksu_handle_post_execveat_sucompat
+              ksu_setup_preinit_file
+              ksu_preinit_handle_post_execveat
+              ksu_handle_faccessat
+              ksu_handle_stat
+              ksu_handle_vfs_fstat
+              ksu_handle_sys_read
+              ksu_handle_sys_reboot
+              ksu_handle_setresuid
+              ksu_handle_input_handle_event
               ksu_is_init_rc_hook_enabled
               ksu_is_input_hook_enabled
               susfs_init
@@ -2604,7 +2790,7 @@ jobs:
               fail_oss "Expected linked root symbol missing from vmlinux: $symbol"
             fi
           done
-          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ]; then
+          if [ "${OSS_BAKASU:-false}" = "true" ] || [ "${OSS_NOVA:-false}" = "true" ] || [ "${OSS_FINASU:-false}" = "true" ]; then
             # Gate on the KSUN hide-v8-only API (provided solely by the
             # excluded security/selinux delta + ksu_selinux_hide.h). Do NOT
             # use the bare ksu_selinux_hide prefix: BakaSU's own shipped
@@ -2626,6 +2812,8 @@ jobs:
           {
             if [ "${OSS_NOVA:-false}" = "true" ]; then
               echo '- All required SukiSU-Nova/SUSFS symbols linked (incl. su_compat/init_rc/input static keys and ksu_handle_post_execveat_sucompat); no KSUN hide-v8 symbols; no unresolved root symbols.'
+            elif [ "${OSS_FINASU:-false}" = "true" ]; then
+              echo '- All required FinaSU/SUSFS symbols linked (incl. execveat/preinit call sites and init_rc/input static keys); no KSUN hide-v8 symbols; no unresolved root symbols.'
             elif [ "${OSS_BAKASU:-false}" = "true" ]; then
               echo '- All required BakaSU/SUSFS symbols linked; no KSUN hide-v8 symbols (BakaSU own feature/selinux_hide kept as shipped, enabled=false); no unresolved root symbols.'
             else
@@ -2694,6 +2882,9 @@ jobs:
           if [ "${OSS_NOVA:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-sukisu-nova-susfs-v2.4.0'
             zip_name='kernel-samsung-a05m-OSS-CXF4-sukisu-nova-susfs-v2.4.0'
+          elif [ "${OSS_FINASU:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-finasu-susfs-v2.4.0'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-finasu-susfs-v2.4.0'
           elif [ "${OSS_BAKASU:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
             zip_name='kernel-samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
@@ -2723,6 +2914,13 @@ jobs:
               echo 'KPM: OFF (CONFIG_KPM default n; Nova compiles KPM code out below Linux 5.10 - ignored on 4.19)'
               echo 'SELinux-hide v8: NOT present (KernelSU-Next, BakaSU and hide-v8 deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
               grep -E -- '-- SukiSU-Nova version|-- KERNEL_TYPE:|-- SUSFS_VERSION:|using SUSFS_INLINE_HOOK|-- KernelSU Manager package name|-- KernelSU Manager signature hash' out/build.log | sed 's/^/Nova build info: /' || true
+            elif [ "${OSS_FINASU:-false}" = "true" ]; then
+              echo 'Root integration: FinaSU pin 2021267c6a532ebe46354cfeb6211baf15919d13 == tag v2.0.6 (2026-12-16, non-GKI built-in driver at drivers/kernelsu); recommended manager APK: FinaSU_v2.0.6_33434-release.apk (release v2.0.6, package me.yuki.fina; signature primary slot 0x02cc / 2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458)'
+              echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols, AVC log spoofing (KSU_SUSFS_AVC_LOG_SPOOFING added to FinaSU Kconfig at CI time)'
+              echo 'Hook mode: CONFIG_KSU_SUSFS=y + CONFIG_KSU_HOOK_SUSFS_INLINE=y (FinaSU SUSFS Inline, build-time check_susfs_inline.sh gate); call sites wired per FinaSU ABI (argv.is_compat-selected execveat pair; preinit handoff/rollback at out_ret; struct filename ** faccessat/stat; 1-arg sys_read + vfs_fstat behind ksu_is_init_rc_hook_enabled; input behind ksu_is_input_hook_enabled; setresuid/sys_reboot under CONFIG_KSU)'
+              echo 'KPROBES: ON (CONFIG_KPROBES=y hard Kconfig dep of FinaSU; SUSFS Inline registers no syscall kprobes)'
+              echo 'SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU own upstream SELinux layer kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
+              grep -E -- '-- KernelSU version full:|-- KernelSU Manager signature size:|-- KernelSU Manager signature hash:' out/build.log | sed 's/^/FinaSU build info: /' || true
             elif [ "${OSS_BAKASU:-false}" = "true" ]; then
               echo 'Root integration: BakaSU master pin 963810b7a14406599ced98b8d64107921b01a951 (2026-12-15, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
@@ -2733,10 +2931,16 @@ jobs:
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
             fi
-            echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, non-kprobe root hooks, kprobes off)"
+            if [ "${OSS_FINASU:-false}" = "true" ]; then
+              echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, FinaSU root hooks, KPROBES=y per FinaSU Kconfig)"
+            else
+              echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, non-kprobe root hooks, kprobes off)"
+            fi
             echo 'Toolchain: Android clang r383902 + Arm GNU GCC 14.2 (production CI style; same lineage as this Samsung OSS tree)'
             if [ "${OSS_NOVA:-false}" = "true" ]; then
               echo 'Hook backend: CONFIG_KSU_SUSFS=y + CONFIG_KSU_SUSFS_INLINE_HOOK=y (SukiSU-Nova SUSFS Inline); Kprobes, KPM, syscall-table and branch-link hooks disabled'
+            elif [ "${OSS_FINASU:-false}" = "true" ]; then
+              echo 'Hook backend: CONFIG_KSU_SUSFS=y + CONFIG_KSU_HOOK_SUSFS_INLINE=y (FinaSU SUSFS Inline); KPROBES=y/KRETPROBES=y required by FinaSU Kconfig; tracepoint backend and KSU_MANUAL_HOOK off'
             elif [ "${OSS_BAKASU:-false}" = "true" ]; then
               echo 'Hook backend: CONFIG_KSU_SUSFS=y (SUSFS Inline); Kprobes and syscall-table hooks disabled'
             else
