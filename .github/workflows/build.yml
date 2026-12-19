@@ -2382,8 +2382,14 @@ jobs:
             fi
           done
           if [ "${OSS_BAKASU:-false}" = "true" ]; then
-            if grep -Eq '[[:space:]]ksu_selinux_hide' "$OUT/vmlinux.symbols"; then
-              fail_oss 'SELinux-hide v8 symbols present in the no-hide BakaSU build.'
+            # Gate on the KSUN hide-v8-only API (provided solely by the
+            # excluded security/selinux delta + ksu_selinux_hide.h). Do NOT
+            # use the bare ksu_selinux_hide prefix: BakaSU's own shipped
+            # feature/selinux_hide defines ksu_selinux_hide_enabled/_init/
+            # _exit/handle_post_fs_data/... (enabled=false by default) and
+            # is intentionally kept as part of the BakaSU driver.
+            if grep -Eq '[[:space:]](ksu_selinux_hide_should_filter_current|ksu_selinux_hide_pre_ksu_type_table|ksu_selinux_hide_reject_hidden_context|ksu_selinux_hide_is_hidden_type|ksu_selinux_hide_trusted_context_to_secid)$' "$OUT/vmlinux.symbols"; then
+              fail_oss 'KSUN SELinux-hide v8 symbols present in the no-hide BakaSU build.'
             fi
             if grep -Eq '[[:space:]]ksu_handle_execve_ksud$' "$OUT/vmlinux.symbols"; then
               fail_oss 'KernelSU-Next-only exec wiring leaked into the BakaSU build.'
@@ -2396,7 +2402,7 @@ jobs:
           fi
           {
             if [ "${OSS_BAKASU:-false}" = "true" ]; then
-              echo '- All required BakaSU/SUSFS symbols linked; no SELinux-hide v8 symbols; no unresolved root symbols.'
+              echo '- All required BakaSU/SUSFS symbols linked; no KSUN hide-v8 symbols (BakaSU own feature/selinux_hide kept as shipped, enabled=false); no unresolved root symbols.'
             else
               echo '- All required KSUN/SUSFS/hide-v8 symbols linked; no unresolved root symbols.'
             fi
