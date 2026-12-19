@@ -2419,7 +2419,7 @@ jobs:
             if [ "${OSS_BAKASU:-false}" = "true" ]; then
               echo 'Root integration: BakaSU master pin 963810b7a14406599ced98b8d64107921b01a951 (2026-12-15, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
-              echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); manual call sites (execveat/faccessat/stat/sys_read/setresuid/sys_reboot/input) wired per bakasu.org manual-integrate; CONFIG_KSU_MANUAL_HOOK is the config fallback if inline fails to boot (SUSFS features then unavailable)'
+              echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU); CONFIG_KSU_MANUAL_HOOK would drop all SUSFS features, so it is not used'
               echo 'SELinux-hide: NOT present (hide-v8 and KernelSU-Next deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
             else
               echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'

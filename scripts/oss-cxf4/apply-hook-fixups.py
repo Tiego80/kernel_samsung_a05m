@@ -448,6 +448,410 @@ def fix_exec_bakasu(root):
     print('fs/exec.c: BakaSU ksu_handle_execveat/ksu_handle_post_execveat wired (CONFIG_KSU guard)')
 
 
+def fix_input_bakasu(root):
+    """SUSFS-Inline input wiring: flagless ksu_handle_input_handle_event call.
+    BakaSU defines ksu_input_hook only under CONFIG_KSU_MANUAL_HOOK, so the
+    KSUN-style runtime flag would be an undefined reference (and the inline
+    hook checker rejects the flag name outright). The handler self-gates via
+    the ksu_is_input_hook_enabled static key."""
+    path = root + '/drivers/input/input.c'
+    if not os.path.exists(path):
+        print('drivers/input/input.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_input_hook' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern bool ksu_input_hook __read_mostly;\n'
+            'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+            '\t\t\t\t\t unsigned int *code, int *value);\n'
+            '#endif\n'
+        )
+        new_decl = (
+            '#if defined(CONFIG_KSU)\n'
+            'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+            '\t\t\t\t\t unsigned int *code, int *value);\n'
+            '#endif\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('drivers/input/input.c: KSUN decl block not found for rewrite')
+        text = text.replace(old_decl, new_decl, 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tif (unlikely(ksu_input_hook))\n'
+            '\t\tksu_handle_input_handle_event(&type, &code, &value);\n'
+            '#endif\n'
+        )
+        new_call = (
+            '#if defined(CONFIG_KSU)\n'
+            '\tksu_handle_input_handle_event(&type, &code, &value);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('drivers/input/input.c: KSUN call block not found for rewrite')
+        text = text.replace(old_call, new_call, 1)
+        save(path, text.split('\n'))
+        print('drivers/input/input.c: rewrote KSUN flag hook to flagless SUSFS-mode call')
+        return
+    if 'ksu_handle_input_handle_event(' in text:
+        print('drivers/input/input.c: BakaSU input hook already present, skipping')
+        return
+    anchor = (
+        'void input_event(struct input_dev *dev,\n'
+        '\t\t unsigned int type, unsigned int code, int value)\n'
+        '{\n'
+        '\tunsigned long flags;\n'
+    )
+    if text.count(anchor) != 1:
+        raise SystemExit(
+            'drivers/input/input.c: input_event anchor missing or not unique (%d)'
+            % text.count(anchor))
+    decl = (
+        '#if defined(CONFIG_KSU)\n'
+        'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+        '\t\t\t\t\t unsigned int *code, int *value);\n'
+        '#endif\n'
+        '\n'
+    )
+    call = (
+        '\n'
+        '#if defined(CONFIG_KSU)\n'
+        '\tksu_handle_input_handle_event(&type, &code, &value);\n'
+        '#endif\n'
+    )
+    text = text.replace(anchor, decl + anchor + call, 1)
+    save(path, text.split('\n'))
+    print('drivers/input/input.c: BakaSU ksu_handle_input_handle_event wired (flagless, CONFIG_KSU guard)')
+
+
+def fix_read_write_bakasu(root):
+    """SUSFS-Inline sys_read wiring per susfs4ksu kernel patch: gate on the
+    ksu_is_init_rc_hook_enabled static key and pass NULL buf/count (the
+    handler only uses fd). BakaSU has no ksu_init_rc_hook bool in this mode."""
+    path = root + '/fs/read_write.c'
+    if not os.path.exists(path):
+        print('fs/read_write.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_init_rc_hook' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern bool ksu_init_rc_hook __read_mostly;\n'
+            'extern void ksu_handle_sys_read(unsigned int fd);\n'
+            '#endif\n\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('fs/read_write.c: KSUN sys_read decl block not found')
+        text = text.replace(old_decl, '', 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tif (unlikely(ksu_init_rc_hook))\n'
+            '\t\tksu_handle_sys_read(fd);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('fs/read_write.c: KSUN sys_read call block not found')
+        text = text.replace(old_call, '', 1)
+        print('fs/read_write.c: removed KSUN flag sys_read wiring')
+    if 'ksu_handle_sys_read(' in text:
+        save(path, text.split('\n'))
+        print('fs/read_write.c: ksu_handle_sys_read already present, skipping add')
+        return
+    anchor = (
+        'SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n'
+        '{\n'
+    )
+    if text.count(anchor) != 1:
+        raise SystemExit('fs/read_write.c: read syscall anchor missing or not unique (%d)'
+                         % text.count(anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct static_key_true ksu_is_init_rc_hook_enabled;\n'
+        'extern __attribute__((cold)) int ksu_handle_sys_read(unsigned int fd,\n'
+        '\t\t\t\t\t char __user **buf_ptr, size_t *count_ptr);\n'
+        '#endif\n'
+        '\n'
+    )
+    call = (
+        '\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\tif (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))\n'
+        '\t\tksu_handle_sys_read(fd, NULL, NULL);\n'
+        '#endif\n'
+    )
+    text = text.replace(anchor, decl + anchor + call, 1)
+    save(path, text.split('\n'))
+    print('fs/read_write.c: BakaSU SUSFS sys_read wired (static key gate, 3-arg NULL buf/count)')
+
+
+def fix_open_bakasu(root):
+    """SUSFS-Inline faccessat wiring: resolve the path with getname_flags, let
+    ksu_handle_faccessat (struct filename ** variant) see the same kernel
+    buffer, then walk it via filename_lookup -- mirroring susfs4ksu's
+    kernel patch. Replaces the KSUN user-pointer syscall-entry call, which
+    would be a type-confused dereference under CONFIG_KSU_SUSFS."""
+    path = root + '/fs/open.c'
+    if not os.path.exists(path):
+        print('fs/open.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_faccessat(&dfd, &filename, &mode, NULL)' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user,\n'
+            '\t\t\t\tint *mode, int *flags);\n'
+            '#endif\n\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('fs/open.c: KSUN faccessat decl block not found')
+        text = text.replace(old_decl, '', 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('fs/open.c: KSUN faccessat call block not found')
+        text = text.replace(old_call, '', 1)
+        print('fs/open.c: removed KSUN user-pointer faccessat wiring')
+    if 'ksu_handle_faccessat(&dfd, &fname' in text:
+        save(path, text.split('\n'))
+        print('fs/open.c: SUSFS-mode faccessat already present, skipping add')
+        return
+    fn_anchor = 'long do_faccessat(int dfd, const char __user *filename, int mode)\n{\n'
+    if text.count(fn_anchor) != 1:
+        raise SystemExit('fs/open.c: do_faccessat anchor missing or not unique (%d)'
+                         % text.count(fn_anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        'extern struct filename *getname_flags(const char __user *, int, int *);\n'
+        'extern int ksu_handle_faccessat(int *dfd, struct filename **filename,\n'
+        '\t\t\t\tint *mode, int *__unused_flags);\n'
+        'extern int filename_lookup(int dfd, struct filename *name, unsigned flags,\n'
+        '\t\t\t\tstruct path *path, struct path *root);\n'
+        '#endif\n'
+        '\n'
+    )
+    text = text.replace(fn_anchor, decl + fn_anchor, 1)
+    retry_anchor = (
+        '\told_cred = override_creds(override_cred);\n'
+        'retry:\n'
+        '\tres = user_path_at(dfd, filename, lookup_flags, &path);\n'
+    )
+    if text.count(retry_anchor) != 1:
+        raise SystemExit('fs/open.c: do_faccessat retry anchor missing or not unique (%d)'
+                         % text.count(retry_anchor))
+    retry_new = (
+        '\told_cred = override_creds(override_cred);\n'
+        'retry:\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t{\n'
+        '\t\tstruct filename *fname = getname_flags(filename, lookup_flags, NULL);\n'
+        '\n'
+        '\t\tksu_handle_faccessat(&dfd, &fname, &mode, NULL);\n'
+        '\t\tres = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n'
+        '\t}\n'
+        '#else\n'
+        '\tres = user_path_at(dfd, filename, lookup_flags, &path);\n'
+        '#endif\n'
+    )
+    text = text.replace(retry_anchor, retry_new, 1)
+    save(path, text.split('\n'))
+    print('fs/open.c: BakaSU SUSFS faccessat wired (getname_flags + filename_lookup)')
+
+
+def fix_stat_bakasu(root):
+    """SUSFS-Inline stat wiring. Removes the KSUN user-pointer ksu_handle_stat
+    sites (delta applies them byte-exact, so they are present in CI) and hooks
+    vfs_statx / vfs_statx_fd the way susfs4ksu's kernel patch does: the
+    struct filename ** handler sees the same buffer that filename_lookup
+    walks. Also adds the required ksu_handle_vfs_fstat site."""
+    path = root + '/fs/stat.c'
+    if not os.path.exists(path):
+        print('fs/stat.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_stat(&dfd, &fname' in text:
+        print('fs/stat.c: SUSFS-mode stat wiring already present, skipping')
+        return
+    removed = 0
+    old_ext = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        'extern int ksu_handle_stat(int *dfd, const char __user **filename_user,\n'
+        '\t\t\t   int *flags);\n'
+        '#endif\n'
+    )
+    if old_ext in text:
+        text = text.replace(old_ext, '', 1)
+        removed += 1
+    old_call = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        '\tksu_handle_stat(&dfd, &filename, &flag);\n'
+        '#endif\n'
+    )
+    n = text.count(old_call)
+    if n:
+        text = text.replace(old_call, '')
+        removed += n
+    old_dfd = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        '\tint ksu_dfd = (int)dfd;\n'
+        '\n'
+        '\tksu_handle_stat(&ksu_dfd, &filename, &flag);\n'
+        '\tdfd = ksu_dfd;\n'
+        '#endif\n'
+    )
+    if old_dfd in text:
+        text = text.replace(old_dfd, '', 1)
+        removed += 1
+    if removed:
+        print('fs/stat.c: removed %d KSUN user-pointer ksu_handle_stat block(s)' % removed)
+    vfs_anchor = 'int vfs_statx(int dfd, const char __user *filename, int flags,\n'
+    if text.count(vfs_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx anchor missing or not unique (%d)'
+                         % text.count(vfs_anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct filename *getname_flags(const char __user *, int, int *);\n'
+        'extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);\n'
+        'extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n'
+        'extern struct static_key_true ksu_is_init_rc_hook_enabled;\n'
+        'extern int filename_lookup(int dfd, struct filename *name, unsigned flags,\n'
+        '\t\t\t   struct path *path, struct path *root);\n'
+        '#endif\n'
+        '\n'
+    )
+    text = text.replace(vfs_anchor, decl + vfs_anchor, 1)
+    retry_anchor = (
+        'retry:\n'
+        '\terror = user_path_at(dfd, filename, lookup_flags, &path);\n'
+    )
+    if text.count(retry_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx retry anchor missing or not unique (%d)'
+                         % text.count(retry_anchor))
+    retry_new = (
+        'retry:\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t{\n'
+        '\t\tstruct filename *fname = getname_flags(filename, lookup_flags, NULL);\n'
+        '\n'
+        '\t\tksu_handle_stat(&dfd, &fname, &flags);\n'
+        '\t\terror = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n'
+        '\t}\n'
+        '#else\n'
+        '\terror = user_path_at(dfd, filename, lookup_flags, &path);\n'
+        '#endif\n'
+    )
+    text = text.replace(retry_anchor, retry_new, 1)
+    fd_anchor = (
+        '\t\terror = vfs_getattr(&f.file->f_path, stat,\n'
+        '\t\t\t\t    request_mask, query_flags);\n'
+        '\t\tfdput(f);\n'
+    )
+    if text.count(fd_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx_fd anchor missing or not unique (%d)'
+                         % text.count(fd_anchor))
+    fd_new = (
+        '\t\terror = vfs_getattr(&f.file->f_path, stat,\n'
+        '\t\t\t\t    request_mask, query_flags);\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t\tif (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))\n'
+        '\t\t\tksu_handle_vfs_fstat(fd, &stat->size);\n'
+        '#endif\n'
+        '\t\tfdput(f);\n'
+    )
+    text = text.replace(fd_anchor, fd_new, 1)
+    save(path, text.split('\n'))
+    print('fs/stat.c: BakaSU SUSFS stat/vfs_fstat wired (vfs_statx + vfs_statx_fd)')
+
+
+def fix_reboot_bakasu(root):
+    """Relax the MANUAL_HOOK guards around ksu_handle_sys_reboot so the call
+    site survives SUSFS Inline mode (MANUAL_HOOK=n). The KSU_SUSFS_LEGACY
+    ksu_handle_susfs_sys_reboot block stays as-is: the build disables
+    CONFIG_KSU_SUSFS_LEGACY_REBOOT_COMPAT, so it compiles out and does not
+    need a symbol BakaSU does not export."""
+    path = root + '/kernel/reboot.c'
+    if not os.path.exists(path):
+        print('kernel/reboot.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    subs = (
+        (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern int ksu_handle_sys_reboot(',
+            '#if defined(CONFIG_KSU)\n'
+            'extern int ksu_handle_sys_reboot(',
+        ),
+        (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n'
+            '#endif',
+            '#if defined(CONFIG_KSU)\n'
+            '\tksu_handle_sys_reboot(magic1, magic2, cmd, &arg);\n'
+            '#endif',
+        ),
+    )
+    applied = 0
+    for old, new in subs:
+        if old in text:
+            text = text.replace(old, new, 1)
+            applied += 1
+    if applied:
+        save(path, text.split('\n'))
+        print('kernel/reboot.c: relaxed %d ksu_handle_sys_reboot guard(s) to CONFIG_KSU' % applied)
+    elif 'ksu_handle_sys_reboot(' in text:
+        print('kernel/reboot.c: ksu_handle_sys_reboot guards already relaxed, skipping')
+    else:
+        raise SystemExit('kernel/reboot.c: ksu_handle_sys_reboot call site not found')
+
+
+def expose_filename_lookup(root):
+    """filename_lookup() is static in fs/namei.c; the SUSFS-mode stat/faccessat
+    call sites in fs/stat.c and fs/open.c need it to walk the same struct
+    filename the handler may have just rewritten. Drop 'static' and publish
+    the declaration in include/linux/namei.h (built-in only, no export
+    needed)."""
+    path = root + '/fs/namei.c'
+    if not os.path.exists(path):
+        print('fs/namei.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    old = 'static int filename_lookup(int dfd, struct filename *name, unsigned flags,'
+    new = 'int filename_lookup(int dfd, struct filename *name, unsigned flags,'
+    if old in text:
+        text = text.replace(old, new, 1)
+        save(path, text.split('\n'))
+        print('fs/namei.c: filename_lookup made non-static')
+    elif new in text:
+        print('fs/namei.c: filename_lookup already non-static, skipping')
+    else:
+        raise SystemExit('fs/namei.c: filename_lookup definition not found')
+    hpath = root + '/include/linux/namei.h'
+    if not os.path.exists(hpath):
+        print('include/linux/namei.h: not present, skipping decl')
+        return
+    htext = '\n'.join(load(hpath))
+    if 'extern int filename_lookup(' in htext:
+        print('include/linux/namei.h: filename_lookup decl already present, skipping')
+        return
+    anchor = 'extern int user_path_at_empty(int, const char __user *, unsigned, struct path *, int *empty);\n'
+    if htext.count(anchor) != 1:
+        raise SystemExit('include/linux/namei.h: user_path_at_empty anchor missing or not unique (%d)'
+                         % htext.count(anchor))
+    add = (
+        anchor +
+        '\nstruct filename;\n\n'
+        'extern int filename_lookup(int dfd, struct filename *name, unsigned flags,\n'
+        '\t\t\t   struct path *path, struct path *root);\n'
+    )
+    htext = htext.replace(anchor, add, 1)
+    save(hpath, htext.split('\n'))
+    print('include/linux/namei.h: filename_lookup declaration added')
+
+
 def relax_manual_guards(root):
     """SUSFS Inline mode (CONFIG_KSU_SUSFS) compiles with CONFIG_KSU_MANUAL_HOOK=n.
     Rewrite the manual-hook guards around delta/fixup call sites to CONFIG_KSU so
@@ -490,17 +894,23 @@ def main():
             delta_patch = a
     if bakasu:
         fix_exec_bakasu(root)
+        fix_open_bakasu(root)
+        fix_read_write_bakasu(root)
+        fix_stat_bakasu(root)
+        fix_reboot_bakasu(root)
+        fix_input_bakasu(root)
+        expose_filename_lookup(root)
     else:
         fix_exec(root)
-    fix_open(root)
-    fix_read_write(root)
-    fix_input(root)
+        fix_open(root)
+        fix_read_write(root)
+        fix_input(root)
     fix_label_declarations(root, delta_patch)
     fix_inotify_header(root)
     fix_path_umount(root)
     if bakasu:
         relax_manual_guards(root)
-        print('bakasu mode: KSUN exec wiring skipped; call-site guards active under CONFIG_KSU')
+        print('bakasu mode: KSUN flag/syscall-entry wiring replaced with SUSFS-Inline call sites')
     print('hook fixups complete')
 
 if __name__ == '__main__':
