@@ -23,13 +23,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_bakasu:
+        description: "Build the OSS + CXF4 + G85 connectivity tree with BakaSU v4.1.0 (non-GKI) + SUSFS v2.4.0 kernel side; no KernelSU-Next, no SELinux-hide v8"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -508,7 +513,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -880,7 +885,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1235,7 +1240,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + KSUN legacy + SUSFS v2.4.0 + hide v8
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1328,9 +1333,11 @@ jobs:
         shell: bash
         env:
           OSS_WIFI_BT_FIX_INPUT: ${{ inputs.oss_cxf4_wifi_bt_fix }}
+          OSS_BAKASU_INPUT: ${{ inputs.oss_cxf4_bakasu }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_BAKASU=$OSS_BAKASU_INPUT" >> "$GITHUB_ENV"
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1339,7 +1346,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1678,6 +1685,22 @@ jobs:
             echo 'kernel-delta.patch is missing from the checkout.' >> "$report"
             exit 1
           fi
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            filtered="$GITHUB_WORKSPACE/out/kernel-delta-bakasu.patch"
+            awk -v excl='security/selinux/ include/linux/ksu_selinux_hide.h fs/exec.c scripts/kernelsu/ scripts/kallsyms.c' '
+              BEGIN { n = split(excl, e, " "); keep = 1 }
+              /^diff --git / {
+                p = $0
+                sub(/^diff --git a\//, "", p)
+                sub(/ b\/.*$/, "", p)
+                keep = 1
+                for (i = 1; i <= n; i++) if (index(p, e[i]) == 1) { keep = 0; break }
+              }
+              { if (keep) print }
+            ' "$delta" > "$filtered"
+            echo "BakaSU delta filter: $(grep -c '^diff --git ' "$delta") -> $(grep -c '^diff --git ' "$filtered") files"
+            delta="$filtered"
+          fi
           set +e
           patch -p1 -F5 --batch --forward -d "$OSS_ROOT" -i "$delta" > out/delta-apply.log 2>&1
           patch_status=$?
@@ -1746,7 +1769,11 @@ jobs:
           } >> "$report"
           echo "Delta patch exit=$patch_status rejects=$rej_count"
           echo "::notice title=OSS CxF4 delta::patch exit $patch_status, rejected files $rej_count"
-          if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" "$GITHUB_WORKSPACE/scripts/oss-cxf4/kernel-delta.patch" > out/fixups.log 2>&1; then
+          fixup_args=("$OSS_ROOT" "$GITHUB_WORKSPACE/scripts/oss-cxf4/kernel-delta.patch")
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            fixup_args+=(bakasu)
+          fi
+          if python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "${fixup_args[@]}" > out/fixups.log 2>&1; then
             fixup_rc=0
           else
             fixup_rc=$?
@@ -1766,6 +1793,7 @@ jobs:
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
         shell: bash
+        if: env.OSS_BAKASU != 'true'
         run: |
           set -Eeuo pipefail
           report="$GITHUB_WORKSPACE/oss-report.md"
@@ -1789,6 +1817,50 @@ jobs:
             echo "::error title=OSS CxF4 setup::setup-kernelsu.sh exited with status $setup_status"
             exit "$setup_status"
           fi
+
+      - name: Integrate pinned BakaSU (non-GKI) and SUSFS kernel side
+        shell: bash
+        if: env.OSS_BAKASU == 'true'
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          export BAKASU_DIR="$RUNNER_TEMP/bakasu"
+          echo "BAKASU_DIR=$BAKASU_DIR" >> "$GITHUB_ENV"
+          git clone --depth 1 --branch v4.1.0 https://github.com/Baka-SU/BakaSU "$BAKASU_DIR"
+          pin_sha="$(git -C "$BAKASU_DIR" rev-parse HEAD)"
+          expect_sha="0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9"
+          if [[ "$pin_sha" != "$expect_sha" ]]; then
+            echo "::error title=OSS CxF4 BakaSU::v4.1.0 pin mismatch: got $pin_sha want $expect_sha"
+            exit 1
+          fi
+          ln -sfn "$BAKASU_DIR/kernel" "$OSS_ROOT/drivers/kernelsu"
+          if ! grep -qE 'obj-\$\(CONFIG_KSU\).*kernelsu' "$OSS_ROOT/drivers/Makefile"; then
+            echo "::error title=OSS CxF4 BakaSU::drivers/Makefile kernelsu wiring missing"
+            exit 1
+          fi
+          if ! grep -qF 'source "drivers/kernelsu/Kconfig"' "$OSS_ROOT/drivers/Kconfig"; then
+            echo "::error title=OSS CxF4 BakaSU::drivers/Kconfig kernelsu source missing"
+            exit 1
+          fi
+          if [[ ! -f "$OSS_ROOT/drivers/kernelsu/Kconfig" ]]; then
+            echo "::error title=OSS CxF4 BakaSU::drivers/kernelsu symlink target missing"
+            exit 1
+          fi
+          if [[ -e "$OSS_ROOT/KernelSU" ]]; then
+            echo "::error title=OSS CxF4 BakaSU::KernelSU-Next tree present in a BakaSU build"
+            exit 1
+          fi
+          {
+            echo
+            echo '## BakaSU + SUSFS v2.4.0 integration'
+            echo
+            echo "- BakaSU: v4.1.0 tag, commit $pin_sha (github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu)"
+            echo '- Recommended manager APK: BakaSU Manager v4.1.0 (matches kernel API 4.1.0)'
+            echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
+            echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice). Manual call sites wired per bakasu.org manual-integrate with guards relaxed to CONFIG_KSU; CONFIG_KSU_MANUAL_HOOK is the config-level fallback if inline fails to boot (SUSFS features would then be unavailable)'
+            echo '- BakaSU-mode delta exclusions (46 -> 31 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kallsyms.c (hide-v8 list), scripts/kernelsu/* (KSUN setup assets)'
+            echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig (documented)'
+          } >> "$report"
 
       - name: Configure and build OSS Image
         shell: bash
@@ -1986,6 +2058,14 @@ jobs:
             --disable LLVM_POLLY \
             --disable SND_SOC_MT6357_ACCDET \
             --disable SND_SOC_MT6359_ACCDET 2>&1 | tee -a "$OUT/configure.log"
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            ./scripts/config --file "$OUT/.config" \
+              --disable KSU_TRACEPOINT_HOOK \
+              --disable KSU_MANUAL_HOOK \
+              --enable KSU_SUSFS \
+              --disable KSU_SUSFS_LEGACY_REBOOT_COMPAT \
+              --disable KSU_SELINUX_419_POLICY_LOCK 2>&1 | tee -a "$OUT/configure.log"
+          fi
           make O="$OUT" olddefconfig >> "$OUT/configure.log" 2>&1
 
           declare -A kcfg_known_cache=()
@@ -2029,7 +2109,11 @@ jobs:
           }
           require_config 'CONFIG_MODULES=y'
           require_config 'CONFIG_KSU=y'
-          require_config 'CONFIG_KSU_MANUAL_HOOK=y'
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            require_config '# CONFIG_KSU_MANUAL_HOOK is not set'
+          else
+            require_config 'CONFIG_KSU_MANUAL_HOOK=y'
+          fi
           require_config '# CONFIG_KPROBES is not set'
           require_config 'CONFIG_KSU_SUSFS=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_PATH=y'
@@ -2098,7 +2182,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
@@ -2173,42 +2257,75 @@ jobs:
 
           echo '=== Root symbol verification ==='
           "$CLANG_BIN/llvm-nm" "$OUT/vmlinux" > "$OUT/vmlinux.symbols"
-          required_symbols=(
-            kernelsu_init
-            ksu_handle_input_handle_event
-            ksu_handle_execve_ksud
-            ksu_handle_execve_sucompat_manual
-            ksu_handle_faccessat
-            ksu_handle_stat
-            ksu_handle_sys_read
-            ksu_handle_sys_reboot
-            ksu_handle_setresuid
-            ksu_selinux_hide_pre_ksu_type_table
-            ksu_selinux_hide_reject_hidden_context
-            ksu_selinux_hide_should_filter_current
-            ksu_selinux_hide_is_hidden_type
-            ksu_selinux_hide_trusted_context_to_secid
-            susfs_init
-            susfs_get_non_sus_mnt_id_from_mnt
-            susfs_enable_log
-            susfs_get_enabled_features
-            susfs_set_avc_log_spoofing
-            susfs_avc_log_spoof_hit
-            susfs_is_priority_uid_filtered
-            susfs_set_priority_uid_filter
-          )
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            required_symbols=(
+              kernelsu_init
+              ksu_handle_input_handle_event
+              ksu_handle_execveat
+              ksu_handle_post_execveat
+              ksu_handle_faccessat
+              ksu_handle_stat
+              ksu_handle_vfs_fstat
+              ksu_handle_sys_read
+              ksu_handle_sys_reboot
+              ksu_handle_setresuid
+              susfs_init
+              susfs_get_non_sus_mnt_id_from_mnt
+              susfs_enable_log
+              susfs_get_enabled_features
+              susfs_is_priority_uid_filtered
+              susfs_set_priority_uid_filter
+            )
+          else
+            required_symbols=(
+              kernelsu_init
+              ksu_handle_input_handle_event
+              ksu_handle_execve_ksud
+              ksu_handle_execve_sucompat_manual
+              ksu_handle_faccessat
+              ksu_handle_stat
+              ksu_handle_sys_read
+              ksu_handle_sys_reboot
+              ksu_handle_setresuid
+              ksu_selinux_hide_pre_ksu_type_table
+              ksu_selinux_hide_reject_hidden_context
+              ksu_selinux_hide_should_filter_current
+              ksu_selinux_hide_is_hidden_type
+              ksu_selinux_hide_trusted_context_to_secid
+              susfs_init
+              susfs_get_non_sus_mnt_id_from_mnt
+              susfs_enable_log
+              susfs_get_enabled_features
+              susfs_set_avc_log_spoofing
+              susfs_avc_log_spoof_hit
+              susfs_is_priority_uid_filtered
+              susfs_set_priority_uid_filter
+            )
+          fi
           for symbol in "${required_symbols[@]}"; do
             if ! grep -Eq "[[:space:]]${symbol}$" "$OUT/vmlinux.symbols"; then
-              fail_oss "Expected linked KSUN/SUSFS symbol missing from vmlinux: $symbol"
+              fail_oss "Expected linked root symbol missing from vmlinux: $symbol"
             fi
           done
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            if grep -Eq '[[:space:]]ksu_selinux_hide' "$OUT/vmlinux.symbols"; then
+              fail_oss 'SELinux-hide v8 symbols present in the no-hide BakaSU build.'
+            fi
+            if grep -Eq '[[:space:]]ksu_handle_execve_ksud$' "$OUT/vmlinux.symbols"; then
+              fail_oss 'KernelSU-Next-only exec wiring leaked into the BakaSU build.'
+            fi
+          fi
 
           "$CLANG_BIN/llvm-nm" --undefined-only "$OUT/vmlinux" > "$OUT/vmlinux.undefined"
           if grep -E '[[:space:]](ksu_|susfs_|sukisu_kpm)' "$OUT/vmlinux.undefined"; then
             fail_oss 'Unresolved KernelSU/SUSFS symbol remains in final vmlinux.'
           fi
           {
-            echo '- All required KSUN/SUSFS/hide-v8 symbols linked; no unresolved root symbols.'
+            if [ "${OSS_BAKASU:-false}" = "true" ]; then
+              echo '- All required BakaSU/SUSFS symbols linked; no SELinux-hide v8 symbols; no unresolved root symbols.'
+            else
+              echo '- All required KSUN/SUSFS/hide-v8 symbols linked; no unresolved root symbols.'
+            fi
           } >> "$report"
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
@@ -2269,7 +2386,10 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           artifact_name='samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8'
           zip_name='kernel-samsung-a05m-OSS-A055FXXS5CXF4-ksun-legacy-susfs-v2.4.0-selinux-hide-v8'
-          if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
+          if [ "${OSS_BAKASU:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
+          elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
           fi
@@ -2287,13 +2407,24 @@ jobs:
             if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
               echo "Wi-Fi/BT fix round: official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); G85-JDM connectivity drivers ported (connectivity/{bt,wlan,fmradio,gps,connfem} + common glue, Makefile/Kconfig from G85); connectivity diff vs G85-JDM in the CI report"
             fi
-            echo "Integration: scripts/oss-cxf4/kernel-delta.patch (46 files) applied to the OSS tree; rejected files: ${rej_count}"
-            echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
-            echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
-            echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
-            echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, manual KSU hooks, kprobes off)"
+            echo "Integration: scripts/oss-cxf4/kernel-delta.patch applied to the OSS tree; rejected files: ${rej_count}"
+            if [ "${OSS_BAKASU:-false}" = "true" ]; then
+              echo 'Root integration: BakaSU v4.1.0 pin 0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9 (non-GKI driver at drivers/kernelsu); recommended manager APK: BakaSU Manager v4.1.0 (kernel API 4.1.0)'
+              echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
+              echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); manual call sites (execveat/faccessat/stat/sys_read/setresuid/sys_reboot/input) wired per bakasu.org manual-integrate; CONFIG_KSU_MANUAL_HOOK is the config fallback if inline fails to boot (SUSFS features then unavailable)'
+              echo 'SELinux-hide: NOT present (hide-v8 and KernelSU-Next deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
+            else
+              echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
+              echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
+              echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
+            fi
+            echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, non-kprobe root hooks, kprobes off)"
             echo 'Toolchain: Android clang r383902 + Arm GNU GCC 14.2 (production CI style; same lineage as this Samsung OSS tree)'
-            echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
+            if [ "${OSS_BAKASU:-false}" = "true" ]; then
+              echo 'Hook backend: CONFIG_KSU_SUSFS=y (SUSFS Inline); Kprobes and syscall-table hooks disabled'
+            else
+              echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
+            fi
             echo "Integration commit: $(git rev-parse HEAD)"
             echo "Image size: $image_size bytes"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"

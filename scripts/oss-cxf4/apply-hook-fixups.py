@@ -142,7 +142,7 @@ def fix_open(root):
         print('fs/open.c: not present, skipping')
         return
     text = '\n'.join(load(path))
-    if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
+    if already(text, 'ksu_handle_faccessat('):
         print('fs/open.c: faccessat hook already present, skipping')
         verify_open(text)
         return
@@ -163,7 +163,7 @@ def fix_read_write(root):
         print('fs/read_write.c: not present, skipping')
         return
     text = '\n'.join(load(path))
-    if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
+    if already(text, 'ksu_handle_sys_read('):
         print('fs/read_write.c: sys_read hook already present, skipping')
         verify_read_write(text)
         return
@@ -184,7 +184,7 @@ def fix_input(root):
         print('drivers/input/input.c: not present, skipping')
         return
     text = '\n'.join(load(path))
-    if already(text, '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)'):
+    if already(text, 'ksu_handle_input_handle_event('):
         print('drivers/input/input.c: input hook already present, skipping')
         verify_input(text)
         return
@@ -359,18 +359,148 @@ int path_umount(struct path *path, int flags)
     print('fs/namespace.c: path_umount + can_umount production block added')
 
 
+BAKASU_EXEC_DECLS = (
+    '#ifdef CONFIG_KSU\n'
+    '__attribute__((hot))\n'
+    'extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr,\n'
+    '\t\t\t\tvoid *argv, void *envp, int *flags);\n'
+    '__attribute__((hot))\n'
+    'extern int ksu_handle_post_execveat(int *fd, struct filename **filename_ptr,\n'
+    '\t\t\t\tvoid *argv, void *envp, int *flags, int *retval);\n'
+    '#endif'
+)
+
+GUARD_RELAX_FILES = (
+    'fs/exec.c', 'fs/open.c', 'fs/read_write.c', 'fs/stat.c', 'fs/devpts/inode.c',
+    'drivers/input/input.c', 'kernel/sys.c', 'kernel/reboot.c',
+    'fs/namespace.c', 'fs/namei.c',
+)
+
+
+def fix_exec_bakasu(root):
+    """BakaSU (non-GKI) exec wiring per bakasu.org manual-integrate, adapted to
+    4.19 where the common body lives in __do_execve_file. Guarded by CONFIG_KSU
+    only, so the call sites stay active in SUSFS Inline mode (KSU_SUSFS=y) and
+    also in the Manual-hook config fallback."""
+    path = root + '/fs/exec.c'
+    if not os.path.exists(path):
+        print('fs/exec.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_execveat(&fd' in text:
+        print('fs/exec.c: BakaSU exec hooks already present, skipping')
+        return
+    lines = load(path)
+    anchor_idx = find_startswith(lines, 'static int __do_execve_file(')
+    if anchor_idx < 0:
+        raise SystemExit('fs/exec.c: __do_execve_file not found')
+    insert_before_anchor(lines, anchor_idx, BAKASU_EXEC_DECLS)
+    text = '\n'.join(lines)
+
+    early_anchor = (
+        '\tstruct files_struct *displaced;\n'
+        '\tint retval;\n'
+        '\n'
+        '\tif (IS_ERR(filename))\n'
+        '\t\treturn PTR_ERR(filename);\n'
+    )
+    if text.count(early_anchor) != 1:
+        raise SystemExit(
+            'fs/exec.c: __do_execve_file entry anchor missing or not unique (%d)'
+            % text.count(early_anchor))
+    early_new = (
+        '\tstruct files_struct *displaced;\n'
+        '\tint retval;\n'
+        '\n'
+        '#ifdef CONFIG_KSU\n'
+        '\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n'
+        '#endif\n'
+        '\n'
+        '\tif (IS_ERR(filename))\n'
+        '\t\treturn PTR_ERR(filename);\n'
+    )
+    text = text.replace(early_anchor, early_new, 1)
+
+    post_anchor = (
+        'out_ret:\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n'
+    )
+    if text.count(post_anchor) != 1:
+        raise SystemExit(
+            'fs/exec.c: out_ret anchor missing or not unique (%d)'
+            % text.count(post_anchor))
+    post_new = (
+        'out_ret:\n'
+        '#ifdef CONFIG_KSU\n'
+        '\tksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags, &retval);\n'
+        '#endif\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n'
+    )
+    text = text.replace(post_anchor, post_new, 1)
+
+    if 'ksu_handle_execveat' not in text or 'ksu_handle_post_execveat' not in text:
+        raise SystemExit('fs/exec.c: BakaSU exec wiring verification failed')
+    save(path, text.split('\n'))
+    print('fs/exec.c: BakaSU ksu_handle_execveat/ksu_handle_post_execveat wired (CONFIG_KSU guard)')
+
+
+def relax_manual_guards(root):
+    """SUSFS Inline mode (CONFIG_KSU_SUSFS) compiles with CONFIG_KSU_MANUAL_HOOK=n.
+    Rewrite the manual-hook guards around delta/fixup call sites to CONFIG_KSU so
+    the call sites stay active; the guard text still satisfies BakaSU's
+    inline_hook_check/manual_hook_check greps."""
+    subs = (
+        ('defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)', 'defined(CONFIG_KSU)'),
+        ('defined(CONFIG_KSU_MANUAL_HOOK) && defined(CONFIG_KSU)', 'defined(CONFIG_KSU)'),
+        ('#ifdef CONFIG_KSU_MANUAL_HOOK', '#ifdef CONFIG_KSU'),
+        ('#if defined(CONFIG_KSU_MANUAL_HOOK)', '#if defined(CONFIG_KSU)'),
+    )
+    for rel in GUARD_RELAX_FILES:
+        path = root + '/' + rel
+        if not os.path.exists(path):
+            print(rel + ': not present, guard relax skipped')
+            continue
+        text = '\n'.join(load(path))
+        orig = text
+        for old, new in subs:
+            text = text.replace(old, new)
+        if text != orig:
+            relaxed = orig.count('CONFIG_KSU_MANUAL_HOOK') - text.count('CONFIG_KSU_MANUAL_HOOK')
+            save(path, text.split('\n'))
+            print(rel + ': relaxed ' + str(relaxed) + ' CONFIG_KSU_MANUAL_HOOK guard(s) to CONFIG_KSU')
+        else:
+            print(rel + ': no manual-hook guards to relax')
+
+
 def main():
-    if len(sys.argv) not in (2, 3):
-        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch]')
-    root = sys.argv[1]
-    delta_patch = sys.argv[2] if len(sys.argv) == 3 else None
-    fix_exec(root)
+    args = sys.argv[1:]
+    if not args or len(args) > 3:
+        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu]')
+    root = args[0]
+    delta_patch = None
+    bakasu = False
+    for a in args[1:]:
+        if a == 'bakasu':
+            bakasu = True
+        else:
+            delta_patch = a
+    if bakasu:
+        fix_exec_bakasu(root)
+    else:
+        fix_exec(root)
     fix_open(root)
     fix_read_write(root)
     fix_input(root)
     fix_label_declarations(root, delta_patch)
     fix_inotify_header(root)
     fix_path_umount(root)
+    if bakasu:
+        relax_manual_guards(root)
+        print('bakasu mode: KSUN exec wiring skipped; call-site guards active under CONFIG_KSU')
     print('hook fixups complete')
 
 if __name__ == '__main__':
