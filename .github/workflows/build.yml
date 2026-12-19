@@ -2201,6 +2201,18 @@ jobs:
               if needle in txt:
                   raise SystemExit(rel + ': SUSFS >v2.4.0 surface ' + needle + ' present; refusing to build')
               print(rel + ': ' + needle + ' absent (SUSFS v2.4.0 surface)')
+
+          ip = finasu / 'kernel/core/init.c'
+          t = ip.read_text()
+          old_ns = '#else\nMODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);\n#endif'
+          new_ns = '#else\n#ifdef MODULE_IMPORT_NS\nMODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);\n#endif\n#endif'
+          if new_ns in t:
+              print('init.c: MODULE_IMPORT_NS already guarded')
+          elif old_ns in t:
+              ip.write_text(t.replace(old_ns, new_ns, 1))
+              print('init.c: MODULE_IMPORT_NS guarded (Linux 4.19 has no such macro; needed below 5.4)')
+          else:
+              raise SystemExit('init.c: MODULE_IMPORT_NS site not found; refusing to build')
           PYEOF
           {
             echo
