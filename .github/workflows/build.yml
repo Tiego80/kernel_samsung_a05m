@@ -2344,6 +2344,252 @@ jobs:
                   p.write_text(new_t)
                   print(str(p.relative_to(finasu)) + ': fallthrough; -> ; (macro is 5.4+)')
 
+          # selinux/rules.c: port from the RCU policy-swap model (5.x+) to the
+          # Linux 4.19 in-place model proven by KernelSU-Next legacy on this
+          # tree: edit selinux_state.ss->policydb directly under
+          # ss->policy_rwlock (write side disables preemption, so helpers must
+          # not sleep - see the GFP conversion in sepolicy.c below).
+          p = finasu / 'kernel/selinux/rules.c'
+          txt = p.read_text()
+          if 'struct selinux_policy *backup_sepolicy;' in txt:
+              txt = txt.replace('struct selinux_policy *backup_sepolicy;\n\n', '', 1)
+              txt = txt.replace('struct selinux_policy *backup_sepolicy;\n', '', 1)
+              print('rules.c: dropped backup_sepolicy global (no policy copies on 4.19)')
+          if '#define SELINUX_POLICY_INSTEAD_SELINUX_SS' in txt:
+              txt = txt.replace('#define SELINUX_POLICY_INSTEAD_SELINUX_SS\n', '', 1)
+              print('rules.c: dropped SELINUX_POLICY_INSTEAD_SELINUX_SS (ss model on 4.19)')
+          rs = txt.index('static void reset_avc_cache(u32 seqno)')
+          re_ = txt.index('void apply_kernelsu_rules()')
+          new_reset = (
+              'static void reset_avc_cache(void)\n'
+              '{\n'
+              '    u32 seqno = selinux_state.ss ? ++selinux_state.ss->latest_granting : 1;\n'
+              '    struct selinux_avc *avc = selinux_state.avc;\n'
+              '    avc_ss_reset(avc, seqno);\n'
+              '    selnl_notify_policyload(seqno);\n'
+              '    selinux_status_update_policyload(&selinux_state, seqno);\n'
+              '    selinux_xfrm_notify_policyload();\n'
+              '}\n'
+              '\n')
+          txt = txt[:rs] + new_reset + txt[re_:]
+          print('rules.c: reset_avc_cache -> 4.19 seqno model (ss->latest_granting)')
+          as_ = txt.index('void apply_kernelsu_rules()')
+          ae = txt.index('#define KSU_SEPOLICY_MAX_BATCH_SIZE')
+          allow_s = txt.index('    ksu_type(db, KERNEL_SU_DOMAIN, "domain");', as_)
+          allow_e = txt.index('    rcu_assign_pointer(selinux_state.policy, pol);', allow_s)
+          allow_block = txt[allow_s:allow_e]
+          if 'goto' in allow_block:
+              raise SystemExit('rules.c: unexpected goto in allow block; refusing to build')
+          new_apply = (
+              'void apply_kernelsu_rules(void)\n'
+              '{\n'
+              '    struct policydb *db;\n'
+              '    rwlock_t *lock;\n'
+              '\n'
+              '    if (!getenforce()) {\n'
+              '        pr_info("SELinux permissive or disabled, apply rules!\\n");\n'
+              '    }\n'
+              '\n'
+              '    if (!selinux_state.ss) {\n'
+              '        pr_warn("apply_kernelsu_rules: selinux not ready\\n");\n'
+              '        return;\n'
+              '    }\n'
+              '\n'
+              '    db = &selinux_state.ss->policydb;\n'
+              '    lock = &selinux_state.ss->policy_rwlock;\n'
+              '\n'
+              '    /*\n'
+              '     * 4.19 in-place model: readers hold policy_rwlock with preemption\n'
+              '     * off, so nothing below may sleep (GFP_ATOMIC only in sepolicy.c).\n'
+              '     */\n'
+              '    write_lock(lock);\n'
+              '\n'
+              + allow_block +
+              '    write_unlock(lock);\n'
+              '    smp_mb();\n'
+              '    reset_avc_cache();\n'
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '    susfs_set_batch_sid();\n'
+              '#endif\n'
+              '}\n'
+              '\n')
+          txt = txt[:as_] + new_apply + txt[ae:]
+          print('rules.c: apply_kernelsu_rules -> in-place ss->policydb under policy_rwlock')
+          hs = txt.index('int handle_sepolicy(void __user *user_data, u64 data_len)')
+          loop_s = txt.index('    while (cursor.cur < cursor.end) {', hs)
+          loop_e = txt.index('    rcu_assign_pointer(selinux_state.policy, pol);', loop_s)
+          loop_block = txt[loop_s:loop_e]
+          loop_block = loop_block.replace('goto out_drop_new_policy;', 'break;')
+          # the arg-parse failure only breaks the inner for-loop; re-check it
+          # so the whole batch stops like the original goto did
+          _apply_anchor = '        ret = apply_one_sepolicy_cmd(db, &header, args);'
+          if _apply_anchor in loop_block:
+              loop_block = loop_block.replace(
+                  _apply_anchor,
+                  '        if (ret < 0) {\n            break;\n        }\n\n' + _apply_anchor, 1)
+          # a failed command must not poison the return value: count successes
+          # and keep going (same as KernelSU-Next legacy's handle_sepolicy_fn)
+          if 'cmd_index++;' in loop_block:
+              loop_block = loop_block.replace('cmd_index++;', 'ret = 0;\n        cmd_index++;', 1)
+          if 'out_drop_new_policy' in loop_block or 'goto out_unlock' in loop_block:
+              raise SystemExit('rules.c: unexpected label in sepol loop; refusing to build')
+          new_handle = (
+              'int handle_sepolicy(void __user *user_data, u64 data_len)\n'
+              '{\n'
+              '    struct policydb *db;\n'
+              '    struct sepol_batch_cursor cursor;\n'
+              '    u8 *payload;\n'
+              '    int ret;\n'
+              '    int success_cmd_count;\n'
+              '    u32 cmd_index;\n'
+              '\n'
+              '    if (!user_data || !data_len) {\n'
+              '        return -EINVAL;\n'
+              '    }\n'
+              '\n'
+              '    if (data_len > KSU_SEPOLICY_MAX_BATCH_SIZE) {\n'
+              '        return -E2BIG;\n'
+              '    }\n'
+              '\n'
+              '    payload = kvmalloc((size_t)data_len, GFP_KERNEL);\n'
+              '    if (!payload) {\n'
+              '        return -ENOMEM;\n'
+              '    }\n'
+              '\n'
+              '    if (copy_from_user(payload, user_data, (size_t)data_len)) {\n'
+              '        ret = -EFAULT;\n'
+              '        goto out_free;\n'
+              '    }\n'
+              '\n'
+              '    if (!getenforce()) {\n'
+              '        pr_info("SELinux permissive or disabled when handle policy!\\n");\n'
+              '    }\n'
+              '\n'
+              '    if (!selinux_state.ss) {\n'
+              '        ret = -EINVAL;\n'
+              '        goto out_free;\n'
+              '    }\n'
+              '\n'
+              '    db = &selinux_state.ss->policydb;\n'
+              '\n'
+              '    cursor.cur = payload;\n'
+              '    cursor.end = payload + (size_t)data_len;\n'
+              '\n'
+              '    ret = 0;\n'
+              '    success_cmd_count = 0;\n'
+              '    cmd_index = 0;\n'
+              '\n'
+              '    /* In-place batch (no rollback), same GFP rules as apply. */\n'
+              '    write_lock(&selinux_state.ss->policy_rwlock);\n'
+              '\n'
+              + loop_block +
+              '    write_unlock(&selinux_state.ss->policy_rwlock);\n'
+              '    smp_mb();\n'
+              '    reset_avc_cache();\n'
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '    susfs_set_batch_sid();\n'
+              '#endif\n'
+              '\n'
+              '    if (ret < 0) {\n'
+              '        goto out_free;\n'
+              '    }\n'
+              '\n'
+              '    ret = success_cmd_count;\n'
+              '\n'
+              'out_free:\n'
+              '    kvfree(payload);\n'
+              '\n'
+              '    return ret;\n'
+              '}\n')
+          txt = txt[:hs] + new_handle
+          for bad in ('selinux_state.policy_mutex', 'rcu_assign_pointer(selinux_state.policy',
+                      'ksu_dup_sepolicy', 'ksu_destroy_sepolicy', 'backup_sepolicy',
+                      'SELINUX_POLICY_INSTEAD_SELINUX_SS'):
+              if bad in txt:
+                  raise SystemExit('rules.c: leftover ' + bad + '; refusing to build')
+          p.write_text(txt)
+          print('rules.c: handle_sepolicy -> in-place batch under policy_rwlock')
+
+          # selinux/sepolicy.c: dup/destroy target struct selinux_policy (5.x+);
+          # stub them (nothing calls them after the port) and make every
+          # remaining allocation GFP_ATOMIC for the write_lock region.
+          p = finasu / 'kernel/selinux/sepolicy.c'
+          txt = p.read_text()
+          idx = txt.index('void ksu_destroy_sepolicy(struct selinux_policy *pol)')
+          txt = txt[:idx] + (
+              'void ksu_destroy_sepolicy(struct selinux_policy *pol)\n'
+              '{\n'
+              '}\n'
+              '\n'
+              'struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)\n'
+              '{\n'
+              '    return NULL;\n'
+              '}\n')
+          print('sepolicy.c: stubbed ksu_destroy/ksu_dup_sepolicy (no policy copies on 4.19)')
+          marker = '#define KSU_SEPOL_GFP'
+          if marker not in txt:
+              anchor = '#include "sepolicy.h"'
+              if anchor not in txt:
+                  anchor = '#include "selinux.h"'
+              txt = txt.replace(anchor, anchor + '\n\n/* 4.19: live policydb edits run under policy_rwlock; sleeping forbidden. */\n#define KSU_SEPOL_GFP GFP_ATOMIC', 1)
+              n = txt.count('GFP_KERNEL')
+              txt = txt.replace('GFP_KERNEL', 'KSU_SEPOL_GFP')
+              print('sepolicy.c: %d GFP_KERNEL -> KSU_SEPOL_GFP (GFP_ATOMIC under rwlock)' % n)
+          p.write_text(txt)
+
+          # feature/selinux_hide.c: FinaSU's hide needs struct selinux_policy +
+          # the *_with_policy() query APIs, none of which exist on 4.19.
+          # Replace it with an inert stub that keeps every symbol the rest of
+          # the driver and the OSS kernel delta link against.
+          p = finasu / 'kernel/feature/selinux_hide.c'
+          p.write_text(
+              '// SPDX-License-Identifier: GPL-2.0\n'
+              '/*\n'
+              ' * Linux 4.19 stub for FinaSU SELinux hide.\n'
+              ' *\n'
+              ' * The upstream feature is built around struct selinux_policy objects\n'
+              ' * and the *_with_policy() query APIs (5.x+); 4.19 keeps one live\n'
+              ' * policy in selinux_state.ss and has neither, so the feature stays\n'
+              ' * off here. The three hooks called from security/selinux report the\n'
+              ' * disabled path, leaving ordinary SELinux lookups untouched.\n'
+              ' */\n'
+              '#include <linux/errno.h>\n'
+              '#include <linux/kernel.h>\n'
+              '#include <linux/types.h>\n'
+              '\n'
+              '#include "feature/selinux_hide.h"\n'
+              '#include <linux/ksu_selinux_hide.h>\n'
+              '\n'
+              'bool ksu_selinux_hide_enabled __read_mostly = false;\n'
+              'bool ksu_selinux_hide_running __read_mostly = false;\n'
+              '\n'
+              'void ksu_selinux_hide_init(void) {}\n'
+              'void ksu_selinux_hide_exit(void) {}\n'
+              'void ksu_selinux_hide_drop_backup_if_unused(void) {}\n'
+              'void ksu_selinux_hide_handle_second_stage(void) {}\n'
+              'void ksu_selinux_hide_handle_post_fs_data(void) {}\n'
+              '\n'
+              'bool ksu_selinux_hide_should_filter_current(void)\n'
+              '{\n'
+              '    return false;\n'
+              '}\n'
+              '\n'
+              'struct hashtab *ksu_selinux_hide_pre_ksu_type_table(void)\n'
+              '{\n'
+              '    return NULL;\n'
+              '}\n'
+              '\n'
+              'int ksu_selinux_hide_reject_hidden_context(const char *context)\n'
+              '{\n'
+              '    return -EAGAIN;\n'
+              '}\n'
+              '\n'
+              'bool ksu_selinux_hide_is_hidden_type(const char *type, size_t type_len)\n'
+              '{\n'
+              '    return false;\n'
+              '}\n')
+          print('feature/selinux_hide.c: replaced with inert 4.19 stub (upstream hide needs 5.x APIs)')
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
