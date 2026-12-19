@@ -24,7 +24,7 @@ on:
         default: false
         type: boolean
       oss_cxf4_bakasu:
-        description: "Build the OSS + CXF4 + G85 connectivity tree with BakaSU v4.1.0 (non-GKI) + SUSFS v2.4.0 kernel side; no KernelSU-Next, no SELinux-hide v8"
+        description: "Build the OSS + CXF4 + G85 connectivity tree with BakaSU pinned master (non-GKI) + SUSFS v2.4.0 kernel side; no KernelSU-Next, no SELinux-hide v8"
         required: false
         default: false
         type: boolean
@@ -1826,11 +1826,12 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           export BAKASU_DIR="$RUNNER_TEMP/bakasu"
           echo "BAKASU_DIR=$BAKASU_DIR" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch v4.1.0 https://github.com/Baka-SU/BakaSU "$BAKASU_DIR"
+          git clone https://github.com/Baka-SU/BakaSU "$BAKASU_DIR"
+          git -C "$BAKASU_DIR" checkout --detach 963810b7a14406599ced98b8d64107921b01a951
           pin_sha="$(git -C "$BAKASU_DIR" rev-parse HEAD)"
-          expect_sha="0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9"
+          expect_sha="963810b7a14406599ced98b8d64107921b01a951"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
-            echo "::error title=OSS CxF4 BakaSU::v4.1.0 pin mismatch: got $pin_sha want $expect_sha"
+            echo "::error title=OSS CxF4 BakaSU::BakaSU pin mismatch: got $pin_sha want $expect_sha"
             exit 1
           fi
           ln -sfn "$BAKASU_DIR/kernel" "$OSS_ROOT/drivers/kernelsu"
@@ -1854,8 +1855,8 @@ jobs:
             echo
             echo '## BakaSU + SUSFS v2.4.0 integration'
             echo
-            echo "- BakaSU: v4.1.0 tag, commit $pin_sha (github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu)"
-            echo '- Recommended manager APK: BakaSU Manager v4.1.0 (matches kernel API 4.1.0)'
+            echo "- BakaSU: master pin $pin_sha (2026-12-15; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; master chosen over tag v4.1.0 because v4.1.0 lacks the LINUX_VERSION_CODE >= 5.0 guard around MODULE_IMPORT_NS and does not compile on 4.19)"
+            echo '- Recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (BakaSU project release v4.2.0-rc3, latest manager build; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
             echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice). Manual call sites wired per bakasu.org manual-integrate with guards relaxed to CONFIG_KSU; CONFIG_KSU_MANUAL_HOOK is the config-level fallback if inline fails to boot (SUSFS features would then be unavailable)'
             echo '- BakaSU-mode delta exclusions (46 -> 31 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kallsyms.c (hide-v8 list), scripts/kernelsu/* (KSUN setup assets)'
@@ -1952,9 +1953,9 @@ jobs:
 
           if [ "${OSS_BAKASU:-false}" = "true" ]; then
             echo '=== BakaSU source pin ==='
-            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9'
+            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '963810b7a14406599ced98b8d64107921b01a951'
             grep -qF '#define SUSFS_VERSION' "$OSS_ROOT/include/linux/susfs.h"
-            echo 'BakaSU v4.1.0 pin and SUSFS v2.4.0 kernel side verified'
+            echo 'BakaSU master pin and SUSFS v2.4.0 kernel side verified'
           else
           echo '=== KernelSU-Next source pin ==='
           test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
@@ -2416,7 +2417,7 @@ jobs:
             fi
             echo "Integration: scripts/oss-cxf4/kernel-delta.patch applied to the OSS tree; rejected files: ${rej_count}"
             if [ "${OSS_BAKASU:-false}" = "true" ]; then
-              echo 'Root integration: BakaSU v4.1.0 pin 0d27e685cb9f1b873cd334371c0d8b6ea4c3aea9 (non-GKI driver at drivers/kernelsu); recommended manager APK: BakaSU Manager v4.1.0 (kernel API 4.1.0)'
+              echo 'Root integration: BakaSU master pin 963810b7a14406599ced98b8d64107921b01a951 (2026-12-15, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
               echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); manual call sites (execveat/faccessat/stat/sys_read/setresuid/sys_reboot/input) wired per bakasu.org manual-integrate; CONFIG_KSU_MANUAL_HOOK is the config fallback if inline fails to boot (SUSFS features then unavailable)'
               echo 'SELinux-hide: NOT present (hide-v8 and KernelSU-Next deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
