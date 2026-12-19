@@ -196,6 +196,10 @@ static inline bool selinux_android_nlroute_getneigh(void)
 int security_mls_enabled(struct selinux_state *state);
 int security_load_policy(struct selinux_state *state,
 			 void *data, size_t len);
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+void security_policy_update_lock(void);
+void security_policy_update_unlock(void);
+#endif
 int security_read_policy(struct selinux_state *state,
 			 void **data, size_t *len);
 size_t security_policydb_len(struct selinux_state *state);

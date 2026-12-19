@@ -129,3 +129,13 @@ all.config
 
 # Kdevelop4
 *.kdev4
+
+# Generated KernelSU-Next checkout, build outputs and CI packages
+/out/
+/ksu_next/
+/KernelSU/
+/toolchain/
+/artifacts/
+/drivers/kernelsu
+!scripts/kernelsu/*.patch
+!scripts/kernelsu-official/*.patch

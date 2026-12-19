@@ -45,11 +45,14 @@
 #include <linux/spinlock.h>
 #include <linux/rcupdate.h>
 #include <linux/errno.h>
+#include <linux/export.h>
 #include <linux/in.h>
 #include <linux/sched.h>
+#include <linux/cred.h>
 #include <linux/audit.h>
 #include <linux/mutex.h>
 #include <linux/selinux.h>
+#include <linux/ksu_selinux_hide.h>
 #include <linux/flex_array.h>
 #include <linux/vmalloc.h>
 #include <net/netlabel.h>
@@ -81,6 +84,20 @@ const char *selinux_policycap_names[__POLICYDB_CAPABILITY_MAX] = {
 };
 
 static struct selinux_ss selinux_ss;
+
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+static DEFINE_MUTEX(selinux_policy_update_mutex);
+
+void security_policy_update_lock(void)
+{
+	mutex_lock(&selinux_policy_update_mutex);
+}
+
+void security_policy_update_unlock(void)
+{
+	mutex_unlock(&selinux_policy_update_mutex);
+}
+#endif
 
 void selinux_ss_init(struct selinux_ss **ss)
 {
@@ -1383,13 +1400,22 @@ static int string_to_context_struct(struct policydb *pol,
 				    struct sidtab *sidtabp,
 				    char *scontext,
 				    struct context *ctx,
-				    u32 def_sid)
+				    u32 def_sid,
+				    bool reject_ksu_types,
+				    bool *type_not_found)
 {
 	struct role_datum *role;
 	struct type_datum *typdatum;
 	struct user_datum *usrdatum;
+	struct hashtab *type_table = pol->p_types.table;
 	char *scontextp, *p, oldc;
 	int rc = 0;
+
+	if (type_not_found)
+		*type_not_found = false;
+#ifndef CONFIG_KSU
+	(void)reject_ksu_types;
+#endif
 
 	context_init(ctx);
 
@@ -1436,9 +1462,27 @@ static int string_to_context_struct(struct policydb *pol,
 	oldc = *p;
 	*p++ = 0;
 
-	typdatum = hashtab_search(pol->p_types.table, scontextp);
-	if (!typdatum || typdatum->attribute)
+#ifdef CONFIG_KSU
+	/*
+	 * Use the immutable pre-KernelSU type table for public app conversions.
+	 * Hidden labels and unrelated invalid names then share SELinux's ordinary
+	 * hashtable miss path; no input-name denylist runs before this lookup.
+	 */
+	if (reject_ksu_types) {
+		struct hashtab *pre_ksu_type_table =
+			ksu_selinux_hide_pre_ksu_type_table();
+
+		if (pre_ksu_type_table)
+			type_table = pre_ksu_type_table;
+	}
+#endif
+
+	typdatum = hashtab_search(type_table, scontextp);
+	if (!typdatum || typdatum->attribute) {
+		if (type_not_found)
+			*type_not_found = true;
 		goto out;
+	}
 
 	ctx->type = typdatum->value;
 
@@ -1493,15 +1537,116 @@ static int context_struct_to_sid(struct selinux_state *state,
 	return sidtab_context_to_sid(sidtab, context, sid);
 }
 
+/*
+ * Parse a context against an immutable policy snapshot without inserting a
+ * synthetic SID into the backup table.  SELinuxFS query traffic can contain
+ * arbitrary valid contexts, so SID insertion here would make the snapshot's
+ * memory usage grow without bound.
+ */
+static int security_context_to_struct_with_policydb(struct policydb *policydb,
+						    const char *scontext,
+						    u32 scontext_len,
+						    struct context *context,
+						    gfp_t gfp_flags)
+{
+	char *scontext2;
+	int rc;
+
+	if (!policydb || !scontext || !context || !scontext_len)
+		return -EINVAL;
+
+	scontext2 = kmemdup_nul(scontext, scontext_len, gfp_flags);
+	if (!scontext2)
+		return -ENOMEM;
+
+	/* A NULL SID table is safe with SECSID_NULL: no MLS default lookup occurs. */
+	rc = string_to_context_struct(policydb, NULL, scontext2, context,
+				      SECSID_NULL, false, NULL);
+	kfree(scontext2);
+	return rc;
+}
+
+int security_context_valid_with_policydb(struct policydb *policydb,
+					 const char *scontext,
+					 u32 scontext_len,
+					 gfp_t gfp_flags)
+{
+	struct context context;
+	int rc;
+
+	rc = security_context_to_struct_with_policydb(policydb, scontext,
+						      scontext_len, &context,
+						      gfp_flags);
+	if (!rc)
+		context_destroy(&context);
+	return rc;
+}
+
+/*
+ * Compute SELinuxFS access against the saved policy.  Contexts are parsed into
+ * temporary structures rather than assigned permanent entries in a SID table.
+ */
+int security_compute_av_user_with_policydb(struct policydb *policydb,
+					   const char *scontext,
+					   u32 scontext_len,
+					   const char *tcontext,
+					   u32 tcontext_len,
+					   u16 tclass, u32 seqno,
+					   struct av_decision *avd,
+					   gfp_t gfp_flags)
+{
+	struct context source, target;
+	int rc;
+
+	if (!policydb || !avd)
+		return -EINVAL;
+
+	rc = security_context_to_struct_with_policydb(policydb, scontext,
+						      scontext_len, &source,
+						      gfp_flags);
+	if (rc)
+		return rc;
+
+	rc = security_context_to_struct_with_policydb(policydb, tcontext,
+						      tcontext_len, &target,
+						      gfp_flags);
+	if (rc) {
+		context_destroy(&source);
+		return rc;
+	}
+
+	avd->allowed = 0;
+	avd->auditallow = 0;
+	avd->auditdeny = 0xffffffff;
+	avd->seqno = seqno;
+	avd->flags = 0;
+	if (ebitmap_get_bit(&policydb->permissive_map, source.type))
+		avd->flags |= AVD_FLAGS_PERMISSIVE;
+
+	if (unlikely(!tclass)) {
+		if (policydb->allow_unknown)
+			avd->allowed = 0xffffffff;
+	} else {
+		context_struct_compute_av(policydb, &source, &target, tclass, avd,
+					  NULL);
+	}
+
+	context_destroy(&target);
+	context_destroy(&source);
+	return 0;
+}
+
 static int security_context_to_sid_core(struct selinux_state *state,
 					const char *scontext, u32 scontext_len,
 					u32 *sid, u32 def_sid, gfp_t gfp_flags,
-					int force)
+					int force, bool ksu_internal)
 {
 	struct policydb *policydb;
 	struct sidtab *sidtab;
 	char *scontext2, *str = NULL;
 	struct context context;
+	bool reject_ksu_types = false;
+	bool type_not_found = false;
 	int rc = 0;
 
 	/* An empty security context is never valid. */
@@ -1525,6 +1670,18 @@ static int security_context_to_sid_core(struct selinux_state *state,
 		*sid = SECINITSID_KERNEL;
 		goto out;
 	}
+
+#ifdef CONFIG_KSU
+	/*
+	 * Apply the hide gate only to public conversions through the live policy.
+	 * Trusted KernelSU setup/cache conversions retain the unfiltered path.
+	 */
+	reject_ksu_types = state == &selinux_state && !ksu_internal &&
+			   ksu_selinux_hide_should_filter_current();
+#else
+	(void)ksu_internal;
+#endif
+
 	*sid = SECSID_NULL;
 
 	if (force) {
@@ -1538,8 +1695,15 @@ static int security_context_to_sid_core(struct selinux_state *state,
 	policydb = &state->ss->policydb;
 	sidtab = state->ss->sidtab;
 	rc = string_to_context_struct(policydb, sidtab, scontext2,
-				      &context, def_sid);
-	if (rc == -EINVAL && force) {
+				      &context, def_sid, reject_ksu_types,
+				      &type_not_found);
+	/*
+	 * Forced contexts may retain other syntactically invalid labels as raw
+	 * strings, but an unknown type in the filtered table is still invalid.
+	 * This applies uniformly to hidden and random missing type names.
+	 */
+	if (rc == -EINVAL && force &&
+	    !(reject_ksu_types && type_not_found)) {
 		context.str = str;
 		context.len = strlen(str) + 1;
 		str = NULL;
@@ -1554,6 +1718,23 @@ out:
 	kfree(str);
 	return rc;
 }
+
+/*
+ * KernelSU credential setup and SID caches need the genuine active-policy
+ * conversion even when the caller still has app credentials.  Keep this
+ * explicit trusted entry point separate from user-facing secctx imports.
+ */
+int ksu_selinux_hide_trusted_context_to_secid(const char *scontext,
+					      u32 scontext_len, u32 *sid)
+{
+	if (!scontext || !sid)
+		return -EINVAL;
+
+	return security_context_to_sid_core(&selinux_state, scontext,
+					    scontext_len, sid, SECSID_NULL,
+					    GFP_KERNEL, 0, true);
+}
+EXPORT_SYMBOL_GPL(ksu_selinux_hide_trusted_context_to_secid);
 
 /**
  * security_context_to_sid - Obtain a SID for a given security context.
@@ -1572,7 +1753,7 @@ int security_context_to_sid(struct selinux_state *state,
 			    gfp_t gfp)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, SECSID_NULL, gfp, 0);
+					    sid, SECSID_NULL, gfp, 0, false);
 }
 
 int security_context_str_to_sid(struct selinux_state *state,
@@ -1605,7 +1786,7 @@ int security_context_to_sid_default(struct selinux_state *state,
 				    u32 *sid, u32 def_sid, gfp_t gfp_flags)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, def_sid, gfp_flags, 1);
+					    sid, def_sid, gfp_flags, 1, false);
 }
 
 int security_context_to_sid_force(struct selinux_state *state,
@@ -1613,7 +1794,7 @@ int security_context_to_sid_force(struct selinux_state *state,
 				  u32 *sid)
 {
 	return security_context_to_sid_core(state, scontext, scontext_len,
-					    sid, SECSID_NULL, GFP_KERNEL, 1);
+					    sid, SECSID_NULL, GFP_KERNEL, 1, false);
 }
 
 static int compute_sid_handle_invalid_context(
@@ -1986,7 +2167,7 @@ static int convert_context(struct context *oldc, struct context *newc, void *p,
 			return -ENOMEM;
 
 		rc = string_to_context_struct(args->newp, NULL, s,
-					      newc, SECSID_NULL);
+					      newc, SECSID_NULL, false, NULL);
 		if (rc == -EINVAL) {
 			/*
 			 * Retain string representation for later mapping.
@@ -2146,6 +2327,9 @@ int security_load_policy(struct selinux_state *state, void *data, size_t len)
 	int rc = 0;
 	struct policy_file file = { data, len }, *fp = &file;
 
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+	security_policy_update_lock();
+#endif
 	oldpolicydb = kcalloc(2, sizeof(*oldpolicydb), GFP_KERNEL);
 	if (!oldpolicydb) {
 		rc = -ENOMEM;
@@ -2287,6 +2471,9 @@ err:
 
 out:
 	kfree(oldpolicydb);
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+	security_policy_update_unlock();
+#endif
 	return rc;
 }
 
@@ -2909,6 +3096,9 @@ int security_set_bools(struct selinux_state *state, int len, int *values)
 	int lenp, seqno = 0;
 	struct cond_node *cur;
 
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+	security_policy_update_lock();
+#endif
 	write_lock_irq(&state->ss->policy_rwlock);
 
 	policydb = &state->ss->policydb;
@@ -2951,6 +3141,9 @@ out:
 		selinux_status_update_policyload(state, seqno);
 		selinux_xfrm_notify_policyload();
 	}
+#ifdef CONFIG_KSU_SELINUX_419_POLICY_LOCK
+	security_policy_update_unlock();
+#endif
 	return rc;
 }
 

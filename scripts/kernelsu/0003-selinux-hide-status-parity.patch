@@ -1,0 +1,809 @@
+diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
+index 4956ea0..dbf027c 100644
+--- a/kernel/feature/selinux_hide.c
++++ b/kernel/feature/selinux_hide.c
+@@ -1,4 +1,5 @@
+ #include <linux/fs.h>
++#include <linux/kernel.h>
+ #include <linux/mutex.h>
+ #include <linux/slab.h>
+ #include <linux/namei.h>
+@@ -12,6 +13,8 @@
+ #include <linux/sched.h>
+ #include <linux/proc_fs.h>
+ #include <linux/kthread.h>
++#include <linux/sizes.h>
++#include <linux/ksu_selinux_hide.h>
+ 
+ #include "policy/feature.h"
+ #include "ksu.h"
+@@ -20,6 +23,20 @@
+ #include "feature/selinux_hide.h"
+ #include "compat/kernel_compat.h"
+ 
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#include "avc.h"
++#include "ss/services.h"
++#endif
++
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#define KSU_SELINUX_STATUS_LOCK (&selinux_state.ss->status_lock)
++#else
++#define KSU_SELINUX_STATUS_LOCK (&selinux_state.status_lock)
++#endif
++#endif
++
+ #ifndef __nocfi
+ #define __nocfi
+ #endif
+@@ -40,6 +57,138 @@ extern struct selinux_state selinux_state;
+ 
+ static bool ksu_selinux_hide_enabled __read_mostly = true;
+ 
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++#define KSU_SELINUX_BACKUP_MAX SZ_64M
++#define KSU_SELINUX_BACKUP_SLACK SZ_256K
++#define KSU_SELINUX_BACKUP_MAX_TRIES 4
++
++struct ksu_selinux_hide_policy {
++    struct policydb policydb;
++};
++
++static struct ksu_selinux_hide_policy *ksu_selinux_hide_backup __read_mostly;
++static DEFINE_MUTEX(ksu_selinux_hide_backup_mutex);
++
++static int ksu_copy_policydb(struct policydb *src, struct policydb *dst)
++{
++    size_t cap = READ_ONCE(src->len);
++    unsigned int attempt;
++    int ret = -EINVAL;
++
++    if (cap > KSU_SELINUX_BACKUP_MAX - KSU_SELINUX_BACKUP_SLACK)
++        cap = KSU_SELINUX_BACKUP_MAX;
++    else
++        cap += KSU_SELINUX_BACKUP_SLACK;
++    if (cap < KSU_SELINUX_BACKUP_SLACK)
++        cap = KSU_SELINUX_BACKUP_SLACK;
++
++    for (attempt = 0; attempt < KSU_SELINUX_BACKUP_MAX_TRIES &&
++         cap <= KSU_SELINUX_BACKUP_MAX; attempt++) {
++        struct policy_file out, in;
++        size_t used;
++        bool android_netlink_route, android_netlink_getneigh;
++        char *data = kvmalloc(cap, GFP_KERNEL);
++
++        if (!data)
++            return -ENOMEM;
++
++        /* Serialize a coherent pre-rules policy while allocations stay outside the rwlock. */
++        read_lock(&selinux_state.ss->policy_rwlock);
++        android_netlink_route = src->android_netlink_route;
++        android_netlink_getneigh = src->android_netlink_getneigh;
++        out.data = data;
++        out.len = cap;
++        ret = policydb_write(src, &out);
++        used = cap - out.len;
++        read_unlock(&selinux_state.ss->policy_rwlock);
++
++        if (!ret) {
++            __le32 *config;
++            u32 flags;
++
++            /* policydb_write() omits Android's two netlink capability bits. */
++            if (used < 24) {
++                kvfree(data);
++                return -EINVAL;
++            }
++            config = (__le32 *)(data + 20);
++            flags = le32_to_cpu(*config);
++            if (android_netlink_route)
++                flags |= POLICYDB_CONFIG_ANDROID_NETLINK_ROUTE;
++            if (android_netlink_getneigh)
++                flags |= POLICYDB_CONFIG_ANDROID_NETLINK_GETNEIGH;
++            *config = cpu_to_le32(flags);
++
++            in.data = data;
++            in.len = used;
++            ret = policydb_read(dst, &in);
++            kvfree(data);
++            if (ret)
++                return ret;
++            dst->len = used;
++            return 0;
++        }
++
++        kvfree(data);
++        if (ret != -EINVAL || cap == KSU_SELINUX_BACKUP_MAX)
++            return ret;
++        cap = min_t(size_t, cap * 2, KSU_SELINUX_BACKUP_MAX);
++    }
++
++    return ret;
++}
++
++int ksu_selinux_hide_backup_policy(struct policydb *policydb)
++{
++    struct ksu_selinux_hide_policy *backup;
++    int ret;
++
++    if (!policydb || !READ_ONCE(selinux_state.ss))
++        return -EAGAIN;
++
++    mutex_lock(&ksu_selinux_hide_backup_mutex);
++    if (smp_load_acquire(&ksu_selinux_hide_backup)) {
++        ret = 0;
++        goto out;
++    }
++
++    backup = kzalloc(sizeof(*backup), GFP_KERNEL);
++    if (!backup) {
++        ret = -ENOMEM;
++        goto out;
++    }
++
++    ret = ksu_copy_policydb(policydb, &backup->policydb);
++    if (ret) {
++        kfree(backup);
++        goto out;
++    }
++
++    /* Keep the immutable original-policy snapshot for the lifetime of the kernel. */
++    smp_store_release(&ksu_selinux_hide_backup, backup);
++    pr_info("selinux_hide: saved pre-KernelSU SELinux policy snapshot\n");
++out:
++    mutex_unlock(&ksu_selinux_hide_backup_mutex);
++    if (ret)
++        pr_warn("selinux_hide: could not save pre-KernelSU policy: %d\n", ret);
++    return ret;
++}
++
++struct hashtab *ksu_selinux_hide_pre_ksu_type_table(void)
++{
++    struct ksu_selinux_hide_policy *backup =
++        smp_load_acquire(&ksu_selinux_hide_backup);
++
++    return backup ? backup->policydb.p_types.table : NULL;
++}
++#else
++struct hashtab *ksu_selinux_hide_pre_ksu_type_table(void)
++{
++    return NULL;
++}
++#endif
++
+ struct ksu_hide_buf {
+     size_t len;
+     char   data[];
+@@ -66,6 +215,12 @@ void ksu_selinux_hide_add_type(const char *name)
+         return;
+ 
+     name_len = strlen(name);
++    /*
++     * The public parser uses the pre-KernelSU table for generic type misses.
++     * Keep these labels out of the broad SELinuxFS access-query text list.
++     */
++    if (ksu_selinux_hide_is_hidden_type(name, name_len))
++        return;
+     need = name_len + 3;
+ 
+     mutex_lock(&ksu_hide_list_mutex);
+@@ -191,64 +346,100 @@ static bool ksu_should_hide_context(const char *str)
+     return false;
+ }
+ 
+-struct ksu_dirty_rule {
+-    const char *scon;
+-    const char *tcon;
+-};
++static bool ksu_context_has_type(const char *context, const char *type)
++{
++    const char *user_end, *role_end, *type_end;
++    size_t type_len;
+ 
+-static const struct ksu_dirty_rule ksu_dirty_rules[] = {
+-    { "u:r:shell:s0",         "u:r:su:s0"                   },
+-    { "u:r:adbd:s0",          "u:r:adbroot:s0"              },
+-    { "u:r:zygote:s0",        "u:object_r:adb_data_file:s0" },
+-    { "u:r:magisk:s0",        "u:r:droidspacesd:s0"         },
+-    { "u:r:su:s0",            "u:r:droidspacesd:s0"         },
+-    { "u:r:system_server:s0", "u:r:droidspacesd:s0"         },
+-};
++    if (!context || !type)
++        return false;
++
++    user_end = strchr(context, ':');
++    if (!user_end)
++        return false;
++    role_end = strchr(user_end + 1, ':');
++    if (!role_end)
++        return false;
++    type_end = strchr(role_end + 1, ':');
++    if (!type_end)
++        return false;
++
++    type_len = type_end - (role_end + 1);
++    return type_len == strlen(type) &&
++           !strncmp(role_end + 1, type, type_len);
++}
+ 
+-static bool ksu_is_dirty_access_query(const char *scon, const char *tcon)
++/*
++ * Reject only known hidden labels at the live string-to-SID boundary.
++ * Root and genuine KSU-domain callers must retain access to the active policy:
++ * KernelSU uses this conversion to create its own credentials and cache SIDs.
++ */
++bool ksu_selinux_hide_should_filter_current(void)
+ {
+-    int i;
++    return READ_ONCE(ksu_selinux_hide_enabled) &&
++           current_uid().val >= 10000 && !is_ksu_domain();
++}
+ 
+-    for (i = 0; i < ARRAY_SIZE(ksu_dirty_rules); i++) {
+-        const struct ksu_dirty_rule *r = &ksu_dirty_rules[i];
+-        if (!strcmp(scon, r->scon) && !strcmp(tcon, r->tcon))
+-            return true;
+-    }
+-    return false;
++bool ksu_selinux_hide_is_hidden_type(const char *type, size_t type_len)
++{
++    if (!type)
++        return false;
++
++    if (type_len == sizeof(KERNEL_SU_DOMAIN) - 1 &&
++        !memcmp(type, KERNEL_SU_DOMAIN, type_len))
++        return true;
++
++    return type_len == sizeof(KERNEL_SU_FILE) - 1 &&
++           !memcmp(type, KERNEL_SU_FILE, type_len);
+ }
+ 
+-static void ksu_fix_access_response(void *private_data, bool deny)
++int ksu_selinux_hide_reject_hidden_context(const char *context)
+ {
+-    struct simple_transaction_argresp *ar = private_data;
+-    unsigned int allowed, ff, auditallow, auditdeny, flags, seqno;
+-    char buf[64];
+-    int len;
++    if (!ksu_selinux_hide_should_filter_current())
++        return -EAGAIN;
++    if (!context)
++        return -EINVAL;
+ 
+-    if (!ar)
+-        return;
++    if (ksu_context_has_type(context, KERNEL_SU_DOMAIN) ||
++        ksu_context_has_type(context, KERNEL_SU_FILE))
++        return -EINVAL;
+ 
+-    if (sscanf(ar->data, "%x %x %x %x %u %x",
+-               &allowed, &ff, &auditallow, &auditdeny, &seqno, &flags) != 6)
+-        return;
++    return 0;
++}
++
++static void ksu_clear_transaction_response(struct file *file)
++{
++    struct simple_transaction_argresp *ar = file->private_data;
+ 
+-    if (deny) {
+-        allowed    = 0;
+-        auditallow = 0;
+-        auditdeny  = 0xffffffff;
+-        flags      = 0;
++    if (ar) {
++        smp_wmb();
++        WRITE_ONCE(ar->size, 0);
+     }
++}
+ 
+-    seqno = 1;
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+ 
+-    len = scnprintf(buf, sizeof(buf), "%x %x %x %x %u %x",
+-                    allowed, 0xffffffff, auditallow, auditdeny, seqno, flags);
++static int ksu_store_access_response(struct file *file,
++                                     const struct av_decision *avd)
++{
++    struct simple_transaction_argresp *ar = file->private_data;
++    int len;
+ 
+-    if (len > 0 && len < (int)SIMPLE_TRANSACTION_LIMIT) {
+-        memcpy(ar->data, buf, len);
+-        ar->data[len] = '\0';
+-        ar->size = len;
+-    }
++    if (!ar)
++        return -EINVAL;
++
++    len = scnprintf(ar->data, SIMPLE_TRANSACTION_LIMIT,
++                    "%x %x %x %x %u %x", avd->allowed, 0xffffffff,
++                    avd->auditallow, avd->auditdeny, avd->seqno, avd->flags);
++    if (len <= 0 || len >= SIMPLE_TRANSACTION_LIMIT)
++        return -ERANGE;
++
++    smp_wmb();
++    WRITE_ONCE(ar->size, len);
++    return 0;
+ }
++#endif
+ 
+ static int ksu_patch_fops_slot(void **slot, void *new_fn)
+ {
+@@ -290,108 +481,113 @@ static struct file_operations *g_sel_context_fops;
+ static __nocfi ssize_t ksu_sel_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
+ {
+     ino_t ino;
+-    char kbuf[256];
+-    size_t len;
++    char *request, *scon = NULL, *tcon = NULL;
+     ssize_t ret;
++    int err;
+ 
+-    if (unlikely(!ksu_selinux_hide_enabled))
+-        goto passthrough;
+-    if (current_uid().val < 10000)
++    if (unlikely(!ksu_selinux_hide_enabled) || current_uid().val < 10000)
+         goto passthrough;
+ 
+     ino = file_inode(file)->i_ino;
+-    if (ino != KSU_SEL_CONTEXT_INO && ino != KSU_SEL_ACCESS_INO)
++    /*
++     * Keep context writes on SELinux's ordinary parser path; do not add a
++     * KSU-specific check before the shared type-table lookup.
++     */
++    if (ino == KSU_SEL_CONTEXT_INO)
++        return orig_sel_write(file, ubuf, size, pos);
++    if (ino != KSU_SEL_ACCESS_INO)
+         goto passthrough;
+ 
+-    len = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;
+-    if (copy_from_user(kbuf, ubuf, len))
++    /* Let stock SELinuxFS reject oversized writes before allocating a copy. */
++    if (size > SIMPLE_TRANSACTION_LIMIT - 1)
+         goto passthrough;
+-    kbuf[len] = 0;
+ 
+-    if (ino == KSU_SEL_CONTEXT_INO) {
+-        if (ksu_should_hide_context(kbuf)) {
+-            pr_info_ratelimited("selinux_hide: blocked context: %.40s\n", kbuf);
+-            return -EINVAL;
++    request = kmalloc(size + 1, GFP_KERNEL);
++    if (!request) {
++        ret = orig_sel_write(file, ubuf, size, pos);
++        if (ret > 0) {
++            ksu_clear_transaction_response(file);
++            return -ENOMEM;
+         }
+-        goto passthrough;
++        return ret;
++    }
++
++    if (copy_from_user(request, ubuf, size)) {
++        ret = orig_sel_write(file, ubuf, size, pos);
++        if (ret > 0) {
++            ksu_clear_transaction_response(file);
++            ret = -EFAULT;
++        }
++        goto out;
+     }
++    request[size] = '\0';
+ 
+     ret = orig_sel_write(file, ubuf, size, pos);
+     if (ret <= 0)
+-        return ret;
++        goto out;
++
++    scon = kmalloc(size + 1, GFP_KERNEL);
++    tcon = kmalloc(size + 1, GFP_KERNEL);
++    if (!scon || !tcon) {
++        ksu_clear_transaction_response(file);
++        ret = -ENOMEM;
++        goto out;
++    }
+ 
+     {
+-        bool deny = false;
+-        char scon[128], tcon[128];
+-        unsigned int tclass_num;
++        unsigned short tclass;
+ 
+-        if (ksu_should_hide_context(kbuf))
+-            deny = true;
++        if (sscanf(request, "%s %s %hu", scon, tcon, &tclass) != 3) {
++            ksu_clear_transaction_response(file);
++            ret = -EINVAL;
++            goto out;
++        }
+ 
+-        if (sscanf(kbuf, "%127s %127s %u", scon, tcon, &tclass_num) == 3 &&
+-            ksu_is_dirty_access_query(scon, tcon))
+-            deny = true;
++        if (ksu_should_hide_context(scon) ||
++            ksu_should_hide_context(tcon)) {
++            ksu_clear_transaction_response(file);
++            ret = -EINVAL;
++            goto out;
++        }
+ 
+-        ksu_fix_access_response(file->private_data, deny);
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++        {
++            struct ksu_selinux_hide_policy *backup =
++                smp_load_acquire(&ksu_selinux_hide_backup);
++
++            if (backup) {
++                struct av_decision avd;
++
++                /*
++                 * Match official KernelSU: compute from the pre-KernelSU
++                 * backup and advertise stock access seqno 1. The fake status
++                 * page below supplies the initial hide epoch to app readers.
++                 */
++                err = security_compute_av_user_with_policydb(
++                    &backup->policydb, scon, strlen(scon), tcon,
++                    strlen(tcon), tclass, 1, &avd, GFP_KERNEL);
++                if (!err)
++                    err = ksu_store_access_response(file, &avd);
++                if (err) {
++                    ksu_clear_transaction_response(file);
++                    ret = err;
++                }
++            }
++        }
++#endif
+     }
+ 
++out:
++    kfree(tcon);
++    kfree(scon);
++    kfree(request);
+     return ret;
+ 
+ passthrough:
+     return orig_sel_write(file, ubuf, size, pos);
+ }
+ 
+-static ssize_t (*orig_proc_pid_attr_write)(struct file *, const char __user *, size_t, loff_t *) __read_mostly;
+-static struct file_operations *g_proc_attr_fops;
+-
+-static __nocfi ssize_t ksu_proc_pid_attr_write(struct file *file, const char __user *ubuf, size_t size, loff_t *pos)
+-{
+-    char kbuf[128];
+-    size_t len;
+-    const char *attr_name;
+-
+-    if (unlikely(!ksu_selinux_hide_enabled))
+-        goto passthrough;
+-    if (current_uid().val < 10000)
+-        goto passthrough;
+-
+-    attr_name = file->f_path.dentry->d_name.name;
+-    if (!attr_name || strcmp(attr_name, "current"))
+-        goto passthrough;
+-
+-    len = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;
+-    if (copy_from_user(kbuf, ubuf, len))
+-        goto passthrough;
+-    kbuf[len] = '\0';
+-
+-    if (ksu_should_hide_context(kbuf)) {
+-        pr_info_ratelimited("selinux_hide: attr/current blocked: %.40s\n", kbuf);
+-        return -EINVAL;
+-    }
+-
+-passthrough:
+-    return orig_proc_pid_attr_write(file, ubuf, size, pos);
+-}
+-
+-static void ksu_hook_proc_attr_write(void)
+-{
+-    struct file_operations *fops;
+-    int ret;
+-
+-    if (orig_proc_pid_attr_write)
+-        return;
+-
+-    fops = ksu_resolve_fops("/proc/self/attr/current");
+-    if (!fops || !fops->write)
+-        return;
+-
+-    g_proc_attr_fops = fops;
+-    orig_proc_pid_attr_write = fops->write;
+-    ret = ksu_patch_fops_slot((void **)&fops->write, ksu_proc_pid_attr_write);
+-    if (ret)
+-        pr_warn("selinux_hide: proc_attr hook failed: %d\n", ret);
+-}
+-
+ static void ksu_hook_transaction_write(void)
+ {
+     struct file_operations *fops;
+@@ -412,12 +608,17 @@ static void ksu_hook_transaction_write(void)
+ }
+ 
+ static struct page *ksu_fake_status_page __read_mostly = NULL;
++static DEFINE_MUTEX(ksu_fake_status_mutex);
+ static int (*orig_status_open)(struct inode *, struct file *) = NULL;
+ static struct file_operations *g_status_fops;
+ 
+ static struct page *ksu_get_real_status_page(void)
+ {
+ #if KSU_HAS_SELINUX_STATE
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++    if (!READ_ONCE(selinux_state.ss))
++        return NULL;
++#endif
+     return selinux_kernel_status_page(&selinux_state);
+ #else
+     return selinux_kernel_status_page();
+@@ -428,46 +629,102 @@ static int ksu_prepare_fake_status_page(void)
+ {
+     struct page *real, *fake;
+     struct selinux_kernel_status *rs, *fs;
++    int ret = 0;
+ 
++    /* second-stage, post-fs-data and status open may race one another */
++    mutex_lock(&ksu_fake_status_mutex);
+     if (READ_ONCE(ksu_fake_status_page))
+-        return 0;
++        goto out;
+ 
+     real = ksu_get_real_status_page();
+-    if (!real)
+-        return -ENOENT;
++    if (!real) {
++        ret = -ENOENT;
++        goto out;
++    }
+ 
+     fake = alloc_page(GFP_KERNEL | __GFP_ZERO);
+-    if (!fake)
+-        return -ENOMEM;
++    if (!fake) {
++        ret = -ENOMEM;
++        goto out;
++    }
+ 
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    /* Keep the status page fields in one consistent seqlock generation. */
++    mutex_lock(KSU_SELINUX_STATUS_LOCK);
++#endif
+     rs = page_address(real);
+     fs = page_address(fake);
+-    memcpy(fs, rs, sizeof(*fs));
+ 
+-    fs->enforcing = 1;
++    /* Match official KSU: do not fake a permissive built-in boot. */
++    if (!rs->enforcing && !ksu_late_loaded) {
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++        mutex_unlock(KSU_SELINUX_STATUS_LOCK);
++#endif
++        __free_page(fake);
++        ret = -EAGAIN;
++        goto out;
++    }
++
++    memcpy(fs, rs, sizeof(*fs));
++    /*
++     * Present the initial SELinux epoch to app-UID probes while hide is on,
++     * matching the observed official Hide-ON status shape on Linux 4.19.
++     * This private page is immutable; the real status and AVC state are not
++     * modified. Preserve the live enforcing/deny_unknown fields.
++     */
++    fs->sequence = 0;
++    fs->policyload = 0;
++    if (ksu_late_loaded) {
++        /* A late-loaded root manager must not expose its reload/setenforce. */
++        fs->enforcing = 1;
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
+-    fs->sequence    = 4;
+-    fs->policyload  = 1;
++        fs->sequence   = 4;
++        fs->policyload = 1;
+ #else
+-    fs->sequence    = 0;
+-    fs->policyload  = 0;
++        fs->sequence   = 0;
++        fs->policyload = 0;
++#endif
++    }
++#ifdef KSU_COMPAT_USE_SELINUX_STATE
++    mutex_unlock(KSU_SELINUX_STATUS_LOCK);
+ #endif
+ 
+     smp_store_release(&ksu_fake_status_page, fake);
+-    pr_info_ratelimited("selinux_hide: fake status ready seq=%d\n", fs->sequence);
+-    return 0;
++    pr_info_ratelimited("selinux_hide: fake status ready seq=%d policyload=%d enforcing=%d\n",
++                        fs->sequence, fs->policyload, fs->enforcing);
++out:
++    mutex_unlock(&ksu_fake_status_mutex);
++    return ret;
+ }
+ 
+ static __nocfi int ksu_status_open(struct inode *inode, struct file *filp)
+ {
++    struct page *fp;
++    int ret;
++
+     if (likely(ksu_selinux_hide_enabled && current_uid().val >= 10000)) {
+-        struct page *fp = smp_load_acquire(&ksu_fake_status_page);
++        fp = smp_load_acquire(&ksu_fake_status_page);
+         if (fp) {
+             filp->private_data = fp;
+             return 0;
+         }
+     }
+-    return orig_status_open(inode, filp);
++
++    /* Let selinuxfs create/open its real page first; then snapshot the live state. */
++    ret = orig_status_open(inode, filp);
++    if (ret)
++        return ret;
++
++    if (!smp_load_acquire(&ksu_fake_status_page))
++        ksu_prepare_fake_status_page();
++
++    if (likely(ksu_selinux_hide_enabled && current_uid().val >= 10000)) {
++        fp = smp_load_acquire(&ksu_fake_status_page);
++        if (fp)
++            filp->private_data = fp;
++    }
++
++    return 0;
+ }
+ 
+ static void ksu_hook_status_open(void)
+@@ -511,8 +768,6 @@ static const struct ksu_feature_handler selinux_hide_handler = {
+ 
+ static int ksu_selinux_hide_init_thread(void *data)
+ {
+-    int tries = 0;
+-
+     set_user_nice(current, 19);
+ 
+     ksu_selinux_hide_add_type(KERNEL_SU_DOMAIN);
+@@ -527,18 +782,9 @@ static int ksu_selinux_hide_init_thread(void *data)
+     ksu_selinux_hide_add_type("msd_app");
+     ksu_selinux_hide_add_type("msd_daemon");
+ 
+-try_again:
+-    if (ksu_prepare_fake_status_page()) {
+-        if (++tries > 10)
+-            goto skip_status;
+-        msleep(1000);
+-        goto try_again;
+-    }
++    /* Install hooks now; snapshot and normalize status on the first status open. */
+     ksu_hook_status_open();
+-
+-skip_status:
+     ksu_hook_transaction_write();
+-    ksu_hook_proc_attr_write();
+     return 0;
+ }
+ 
+@@ -548,7 +794,6 @@ void ksu_selinux_hide_handle_second_stage(void)
+         ksu_prepare_fake_status_page();
+     ksu_hook_status_open();
+     ksu_hook_transaction_write();
+-    ksu_hook_proc_attr_write();
+ }
+ 
+ void ksu_selinux_hide_handle_post_fs_data(void)
+@@ -557,7 +802,6 @@ void ksu_selinux_hide_handle_post_fs_data(void)
+         ksu_prepare_fake_status_page();
+     ksu_hook_status_open();
+     ksu_hook_transaction_write();
+-    ksu_hook_proc_attr_write();
+ }
+ 
+ void __init ksu_selinux_hide_init(void)
+@@ -581,8 +825,4 @@ void __exit ksu_selinux_hide_exit(void)
+         ksu_patch_fops_slot((void **)&g_sel_context_fops->write, orig_sel_write);
+     if (g_status_fops && orig_status_open)
+         ksu_patch_fops_slot((void **)&g_status_fops->open, orig_status_open);
+-    if (g_proc_attr_fops && orig_proc_pid_attr_write) {
+-        ksu_patch_fops_slot((void **)&g_proc_attr_fops->write, orig_proc_pid_attr_write);
+-        orig_proc_pid_attr_write = NULL;
+-    }
+ }
+diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
+index a1c62c0..49d87fa 100644
+--- a/kernel/feature/selinux_hide.h
++++ b/kernel/feature/selinux_hide.h
+@@ -3,6 +3,9 @@
+ 
+ #include <linux/types.h>
+ 
++struct policydb;
++
++int ksu_selinux_hide_backup_policy(struct policydb *policydb);
+ int sepol_expected_argc(u32 cmd);
+ 
+ void ksu_selinux_hide_init();
+diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
+index abcdd75..bd2da93 100644
+--- a/kernel/selinux/rules.c
++++ b/kernel/selinux/rules.c
+@@ -18,6 +18,7 @@
+ #include "uapi/selinux.h"
+ #include "klog.h" // IWYU pragma: keep
+ #include "selinux.h"
++#include "feature/selinux_hide.h"
+ #include "sepolicy.h"
+ #include "ss/services.h"
+ #include "linux/lsm_audit.h" // IWYU pragma: keep
+@@ -237,6 +238,12 @@ out_unlock:
+ #else
+ 
+ 	db = get_policydb();
++#if defined(KSU_COMPAT_USE_SELINUX_STATE) && \
++    LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
++	/* Never add KSU labels unless the pre-rules lookup view is ready. */
++	if (ksu_selinux_hide_backup_policy(db))
++		return;
++#endif
+ 	rwlock_t *lock = ksu_get_policy_rwlock();
+ 
+ 	if (!lock)
+diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
+index d9eddf4..05fedfd 100644
+--- a/kernel/selinux/selinux.c
++++ b/kernel/selinux/selinux.c
+@@ -2,6 +2,7 @@
+ #include "linux/cred.h"
+ #include "linux/sched.h"
+ #include "linux/security.h"
++#include "linux/ksu_selinux_hide.h"
+ #include "objsec.h"
+ #include "linux/version.h"
+ #include "klog.h" // IWYU pragma: keep
+@@ -41,7 +42,8 @@ static int transive_to_domain(const char *domain, struct cred *cred, bool clear_
+         return -1;
+     }
+ 
+-    error = security_secctx_to_secid(domain, strlen(domain), &sid);
++    error = ksu_selinux_hide_trusted_context_to_secid(
++        domain, strlen(domain), &sid);
+     if (error) {
+         pr_info("security_secctx_to_secid %s -> sid: %d, error: %d\n", domain,
+                 sid, error);
+@@ -69,8 +71,8 @@ is_ksu_transition(const struct task_security_struct *old_tsec,
+ 	bool allowed = false;
+ 
+ 	if (!ksu_sid)
+-		security_secctx_to_secid(KERNEL_SU_CONTEXT,
+-					 strlen(KERNEL_SU_CONTEXT), &ksu_sid);
++		ksu_selinux_hide_trusted_context_to_secid(
++			KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &ksu_sid);
+ 
+ 	if (security_secid_to_secctx(old_tsec->sid, &secdata, &seclen))
+ 		return false;
+@@ -168,8 +170,8 @@ void cache_sid(void)
+ {
+     int err;
+ 
+-    err = security_secctx_to_secid(KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT),
+-                                   &cached_su_sid);
++    err = ksu_selinux_hide_trusted_context_to_secid(
++        KERNEL_SU_CONTEXT, strlen(KERNEL_SU_CONTEXT), &cached_su_sid);
+     if (err) {
+         pr_warn("Failed to cache kernel su domain SID: %d\n", err);
+         cached_su_sid = 0;
+@@ -219,8 +221,8 @@ void cache_sid(void)
+     }
+ #endif
+ 
+-    err = security_secctx_to_secid(KSU_FILE_CONTEXT, strlen(KSU_FILE_CONTEXT),
+-                                   &ksu_file_sid);
++    err = ksu_selinux_hide_trusted_context_to_secid(
++        KSU_FILE_CONTEXT, strlen(KSU_FILE_CONTEXT), &ksu_file_sid);
+     if (err) {
+         pr_warn("Failed to cache ksu_file SID: %d\n", err);
+         ksu_file_sid = 0;
