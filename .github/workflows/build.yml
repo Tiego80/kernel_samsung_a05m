@@ -2334,6 +2334,16 @@ jobs:
           if left:
               raise SystemExit('TWA_RESUME still present: ' + ', '.join(left))
 
+          # The fallthrough macro arrived in 5.4; strip the bare statement so
+          # 4.19's compiler headers are not asked for it (warnings off anyway).
+          import re as _re2
+          for p in finasu.rglob('*.c'):
+              t = p.read_text()
+              new_t = _re2.sub(r'(?<![A-Za-z0-9_])fallthrough;', ';', t)
+              if new_t != t:
+                  p.write_text(new_t)
+                  print(str(p.relative_to(finasu)) + ': fallthrough; -> ; (macro is 5.4+)')
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
