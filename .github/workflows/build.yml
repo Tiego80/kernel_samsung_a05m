@@ -2252,6 +2252,52 @@ jobs:
           if '#include <linux/minmax.h>' in txt:
               p.write_text(txt.replace('#include <linux/minmax.h>', '#include <linux/kernel.h>', 1))
               print('sulog/event.c: minmax.h -> kernel.h (min() provider on 4.19)')
+
+          # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
+          # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
+          # sites that reference them so the proxy wrapper compiles on 4.19.
+          p = finasu / 'kernel/infra/file_wrapper.c'
+          txt = p.read_text()
+          nfix = 0
+          a = '#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)\nstatic int ksu_wrapper_iopoll'
+          b = '#endif\n\n#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)\nstatic int ksu_wrapper_iterate'
+          if a in txt and 'KERNEL_VERSION(5, 6, 0)' not in txt.split('static int ksu_wrapper_iopoll')[0][-120:]:
+              txt = txt.replace(a, '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)\n' + a, 1)
+              txt = txt.replace(b, '#endif\n' + b, 1)
+              nfix += 1
+              print('file_wrapper.c: gated ksu_wrapper_iopoll defs (fop iopoll = 5.6+)')
+          p2 = finasu / 'kernel/infra/file_wrapper.c'
+          lines = txt.split('\n')
+          out = []
+          for ln in lines:
+              s = ln.strip()
+              if s == 'p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;':
+                  out.append('#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)')
+                  out.append(ln)
+                  out.append('#endif')
+                  nfix += 1
+                  print('file_wrapper.c: gated p->ops.iopoll assignment')
+              elif s == 'p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;':
+                  out.append('#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)')
+                  out.append(ln)
+                  out.append('#endif')
+                  nfix += 1
+                  print('file_wrapper.c: gated p->ops.remap_file_range assignment')
+              else:
+                  out.append(ln)
+          txt = '\n'.join(out)
+          marker = '// REMAP_FILE_DEDUP: use file_out'
+          if marker in txt and '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n' + marker not in txt:
+              idx = txt.index(marker)
+              txt = txt[:idx] + '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n' + txt[idx:]
+              j = txt.index('static int ksu_wrapper_fadvise')
+              k = txt.rfind('}', idx, j)
+              txt = txt[:k + 1] + '\n#endif' + txt[k + 1:]
+              nfix += 1
+              print('file_wrapper.c: gated ksu_wrapper_remap_file_range (REMAP_FILE_DEDUP absent on 4.19)')
+          if nfix == 0:
+              raise SystemExit('file_wrapper.c: expected 4.19 gates not applied; refusing to build')
+          p.write_text(txt)
           PYEOF
           {
             echo
