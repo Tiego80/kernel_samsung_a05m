@@ -1827,9 +1827,9 @@ jobs:
           export BAKASU_DIR="$RUNNER_TEMP/bakasu"
           echo "BAKASU_DIR=$BAKASU_DIR" >> "$GITHUB_ENV"
           git clone https://github.com/Baka-SU/BakaSU "$BAKASU_DIR"
-          git -C "$BAKASU_DIR" checkout --detach 0f330d02033016587a54b6245efffd66548ba5ef
+          git -C "$BAKASU_DIR" checkout --detach 963810b7a14406599ced98b8d64107921b01a951
           pin_sha="$(git -C "$BAKASU_DIR" rev-parse HEAD)"
-          expect_sha="0f330d02033016587a54b6245efffd66548ba5ef"
+          expect_sha="963810b7a14406599ced98b8d64107921b01a951"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
             echo "::error title=OSS CxF4 BakaSU::BakaSU pin mismatch: got $pin_sha want $expect_sha"
             exit 1
@@ -1880,18 +1880,52 @@ jobs:
           elif 'ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING' in t and 'CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING' in t:
               print('dispatch.c: AVC case already guarded')
           else:
-              print('dispatch.c: AVC case pattern not found; leaving source unchanged')
+              raise SystemExit('dispatch.c: AVC case pattern not found; refusing to build with unknown source')
+
+          # (b) SUSFS >v2.4.0: commit 0799a678 added the sus_path UID filter
+          # supercall; our pinned v2.4.0 kernel side has neither the CMD
+          # define nor the handler. The case is the only reference.
+          t = p.read_text()
+          old_b = ("    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER: {\n"
+                   "        susfs_set_sus_path_uid_filter(arg);\n"
+                   "        return 0;\n"
+                   "    }\n")
+          if old_b in t:
+              p.write_text(t.replace(old_b, '', 1))
+              print('dispatch.c: removed CMD_SUSFS_SET_SUS_PATH_UID_FILTER case (not in SUSFS v2.4.0)')
+          elif 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER' not in t:
+              print('dispatch.c: sus_path uid filter case already absent')
+          else:
+              raise SystemExit('dispatch.c: sus_path uid filter case pattern changed; refusing to build')
+
+          # (c) SUSFS >v2.4.0: throne_tracker renews the sus_path uid bitmap
+          # via susfs_parse_sus_path_app_strings() -- also absent from v2.4.0
+          # (sole reference). Drop the call block; the priority-UID-filter
+          # parse above it stays (that feature IS in v2.4.0).
+          tp = Path(os.environ['BAKASU_DIR']) / 'kernel/manager/throne_tracker.c'
+          tt = tp.read_text()
+          old_c = ("#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n"
+                   "    // Renew the sus path uid bitmap filter\n"
+                   "    susfs_parse_sus_path_app_strings();\n"
+                   "#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH\n")
+          if old_c in tt:
+              tp.write_text(tt.replace(old_c, '', 1))
+              print('throne_tracker.c: removed susfs_parse_sus_path_app_strings() call (not in SUSFS v2.4.0)')
+          elif 'susfs_parse_sus_path_app_strings' not in tt:
+              print('throne_tracker.c: sus_path app strings call already absent')
+          else:
+              raise SystemExit('throne_tracker.c: parse_sus_path_app_strings pattern changed; refusing to build')
           PYEOF
           {
             echo
             echo '## BakaSU + SUSFS v2.4.0 integration'
             echo
-            echo "- BakaSU: master pin $pin_sha (2026-11-22; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; master (pre-susfs-sync point) chosen for 4.19+v2.4.0 compatibility: tag v4.1.0 lacks the LINUX_VERSION_CODE >= 5.0 guard around MODULE_IMPORT_NS and does not compile on 4.19, while newer master 963810b7 includes commit 0799a678 (2026-11-22 'sync with latest susfs') whose supercall dispatch requires CMD_SUSFS_SET_SUS_PATH_UID_FILTER/susfs_set_sus_path_uid_filter -- kernel-side symbols newer than the pinned SUSFS v2.4.0)"
+            echo "- BakaSU: master pin $pin_sha (2026-12-15; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; master chosen for the full feature set (incl. the priority-UID-filter supercall added by 0799a678); tag v4.1.0 lacks the LINUX_VERSION_CODE >= 5.0 guard around MODULE_IMPORT_NS and does not compile on 4.19; the three post-v2.4.0 susfs references master gained in 0799a678 (CMD_SUSFS_SET_SUS_PATH_UID_FILTER, susfs_set_sus_path_uid_filter, susfs_parse_sus_path_app_strings) are shimmed out at CI time so SUSFS stays exactly v2.4.0)"
             echo '- Recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (BakaSU project release v4.2.0-rc3, latest manager build; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
             echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU)'
             echo '- BakaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support; its ksu_selinux_hide_* name-list entries are inert strings in this build)'
-            echo '- Compat shim: dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while SUSFS v2.4.0 gates susfs_set_avc_log_spoofing behind it) so the vmlinux link resolves'
+            echo '- Compat shims (BakaSU master vs pinned SUSFS v2.4.0): (1) dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while v2.4.0 gates susfs_set_avc_log_spoofing behind it); (2) dispatch.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER case removed; (3) throne_tracker.c susfs_parse_sus_path_app_strings() call removed -- (2)(3) are SUSFS >v2.4.0 surface added by master commit 0799a678; each is the sole reference, verified by full kernel/ symbol scan'
             echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
           } >> "$report"
 
@@ -1985,7 +2019,7 @@ jobs:
 
           if [ "${OSS_BAKASU:-false}" = "true" ]; then
             echo '=== BakaSU source pin ==='
-            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '0f330d02033016587a54b6245efffd66548ba5ef'
+            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '963810b7a14406599ced98b8d64107921b01a951'
             grep -qF '#define SUSFS_VERSION' "$OSS_ROOT/include/linux/susfs.h"
             echo 'BakaSU master pin and SUSFS v2.4.0 kernel side verified'
           else
@@ -2449,7 +2483,7 @@ jobs:
             fi
             echo "Integration: scripts/oss-cxf4/kernel-delta.patch applied to the OSS tree; rejected files: ${rej_count}"
             if [ "${OSS_BAKASU:-false}" = "true" ]; then
-              echo 'Root integration: BakaSU master pin 0f330d02033016587a54b6245efffd66548ba5ef (2026-11-22, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
+              echo 'Root integration: BakaSU master pin 963810b7a14406599ced98b8d64107921b01a951 (2026-12-15, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
               echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU); CONFIG_KSU_MANUAL_HOOK would drop all SUSFS features, so it is not used'
               echo 'SELinux-hide: NOT present (hide-v8 and KernelSU-Next deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
