@@ -2253,6 +2253,24 @@ jobs:
               p.write_text(txt.replace('#include <linux/minmax.h>', '#include <linux/kernel.h>', 1))
               print('sulog/event.c: minmax.h -> kernel.h (min() provider on 4.19)')
 
+          # infra/seccomp_cache.c is unusable on 4.19: the real struct
+          # seccomp_filter is private to kernel/seccomp.c and has no
+          # action_cache (added ~5.11), and SECCOMP_ARCH_NATIVE_NR does not
+          # exist yet. setuid_hook passes the live kernel filter, so writing
+          # through FinaSU's foreign layout would corrupt it. Compile the
+          # cache out as no-ops (feature simply stays off on 4.19).
+          p = finasu / 'kernel/infra/seccomp_cache.c'
+          if 'KSU_419_SECCOMP_STUB' not in p.read_text():
+              p.write_text(
+                  '#define KSU_419_SECCOMP_STUB\n'
+                  '#include <linux/seccomp.h>\n'
+                  '#include "infra/seccomp_cache.h"\n'
+                  '/* Linux 4.19 compat: no action_cache / SECCOMP_ARCH_NATIVE_NR;\n'
+                  ' * never touch the real (private) kernel seccomp_filter. */\n'
+                  'void ksu_seccomp_clear_cache(struct seccomp_filter *filter, int nr) { }\n'
+                  'void ksu_seccomp_allow_cache(struct seccomp_filter *filter, int nr) { }\n')
+              print('infra/seccomp_cache.c: stubbed (4.19 has no seccomp action_cache; live-filter writes unsafe)')
+
           # infra/file_wrapper.c: struct file_operations gained iopoll (5.6)
           # and remap_file_range/REMAP_FILE_DEDUP after 4.19; gate the three
           # sites that reference them so the proxy wrapper compiles on 4.19.
