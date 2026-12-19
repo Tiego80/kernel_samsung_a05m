@@ -940,19 +940,455 @@ def relax_manual_guards(root):
             print(rel + ': no manual-hook guards to relax')
 
 
+NOVA_EXEC_DECLS = (
+    '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+    '#include <linux/jump_label.h>\n'
+    'extern struct static_key_true ksu_su_compat_enabled;\n'
+    'extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr,\n'
+    '\t\t\t\tvoid *argv, void *envp, int *flags);\n'
+    'extern int ksu_handle_post_execveat_sucompat(int *fd,\n'
+    '\t\t\t\tstruct filename **filename_ptr, void *argv_user,\n'
+    '\t\t\t\tvoid *envp_user, int *flags, int *retval);\n'
+    '#endif'
+)
+
+
+def fix_exec_nova(root):
+    """SukiSU-Nova (builtin-new) SUSFS-Inline exec wiring. Nova's SUSFS ABI
+    (kernel/feature/sucompat.c comments) expects the kernel side to reference
+    the ksu_su_compat_enabled static key in fs/exec.c and to call
+    ksu_handle_execveat() before do_execveat_common plus
+    ksu_handle_post_execveat_sucompat() on the way out (there is no plain
+    ksu_handle_post_execveat on this branch). Anchors match fix_exec_bakasu
+    (proven against the pristine OSS __do_execve_file)."""
+    path = root + '/fs/exec.c'
+    if not os.path.exists(path):
+        print('fs/exec.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_execveat(&fd' in text:
+        print('fs/exec.c: Nova exec hooks already present, skipping')
+        return
+    lines = load(path)
+    anchor_idx = find_startswith(lines, 'static int __do_execve_file(')
+    if anchor_idx < 0:
+        raise SystemExit('fs/exec.c: __do_execve_file not found')
+    insert_before_anchor(lines, anchor_idx, NOVA_EXEC_DECLS)
+    text = '\n'.join(lines)
+
+    early_anchor = (
+        '\tstruct files_struct *displaced;\n'
+        '\tint retval;\n'
+        '\n'
+        '\tif (IS_ERR(filename))\n'
+        '\t\treturn PTR_ERR(filename);\n'
+    )
+    if text.count(early_anchor) != 1:
+        raise SystemExit(
+            'fs/exec.c: __do_execve_file entry anchor missing or not unique (%d)'
+            % text.count(early_anchor))
+    early_new = (
+        '\tstruct files_struct *displaced;\n'
+        '\tint retval;\n'
+        '\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\tif (static_branch_likely(&ksu_su_compat_enabled))\n'
+        '\t\tksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);\n'
+        '#endif\n'
+        '\n'
+        '\tif (IS_ERR(filename))\n'
+        '\t\treturn PTR_ERR(filename);\n'
+    )
+    text = text.replace(early_anchor, early_new, 1)
+
+    post_anchor = (
+        'out_ret:\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n'
+    )
+    if text.count(post_anchor) != 1:
+        raise SystemExit(
+            'fs/exec.c: out_ret anchor missing or not unique (%d)'
+            % text.count(post_anchor))
+    post_new = (
+        'out_ret:\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\tif (static_branch_likely(&ksu_su_compat_enabled))\n'
+        '\t\tksu_handle_post_execveat_sucompat(&fd, &filename, &argv, &envp,\n'
+        '\t\t\t\t\t\t  &flags, &retval);\n'
+        '#endif\n'
+        '\tif (filename)\n'
+        '\t\tputname(filename);\n'
+        '\treturn retval;\n'
+    )
+    text = text.replace(post_anchor, post_new, 1)
+
+    if 'ksu_handle_execveat' not in text or 'ksu_handle_post_execveat_sucompat' not in text:
+        raise SystemExit('fs/exec.c: Nova exec wiring verification failed')
+    save(path, text.split('\n'))
+    print('fs/exec.c: Nova ksu_handle_execveat/ksu_handle_post_execveat_sucompat wired (su_compat static key gate)')
+
+
+def fix_open_nova(root):
+    """SukiSU-Nova SUSFS-Inline faccessat wiring. Same struct filename **
+    restructure as fix_open_bakasu, but Nova's SUSFS handler does not check
+    sucompat internally, so the call site must test the ksu_su_compat_enabled
+    static key (sucompat.c: 'the kernel side needs a real symbol named
+    ksu_su_compat_enabled')."""
+    path = root + '/fs/open.c'
+    if not os.path.exists(path):
+        print('fs/open.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_faccessat(&dfd, &filename, &mode, NULL)' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user,\n'
+            '\t\t\t\tint *mode, int *flags);\n'
+            '#endif\n\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('fs/open.c: KSUN faccessat decl block not found')
+        text = text.replace(old_decl, '', 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tksu_handle_faccessat(&dfd, &filename, &mode, NULL);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('fs/open.c: KSUN faccessat call block not found')
+        text = text.replace(old_call, '', 1)
+        print('fs/open.c: removed KSUN user-pointer faccessat wiring')
+    if 'ksu_handle_faccessat(&dfd, &fname' in text:
+        save(path, text.split('\n'))
+        print('fs/open.c: Nova SUSFS faccessat already present, skipping add')
+        return
+    fn_anchor = 'long do_faccessat(int dfd, const char __user *filename, int mode)\n{\n'
+    if text.count(fn_anchor) != 1:
+        raise SystemExit('fs/open.c: do_faccessat anchor missing or not unique (%d)'
+                         % text.count(fn_anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct static_key_true ksu_su_compat_enabled;\n'
+        'extern struct filename *getname_flags(const char __user *, int, int *);\n'
+        'extern int ksu_handle_faccessat(int *dfd, struct filename **filename,\n'
+        '\t\t\t\tint *mode, int *__unused_flags);\n'
+        'extern int filename_lookup(int dfd, struct filename *name, unsigned flags,\n'
+        '\t\t\t\tstruct path *path, struct path *root);\n'
+        '#endif\n'
+        '\n'
+    )
+    text = text.replace(fn_anchor, decl + fn_anchor, 1)
+    retry_anchor = (
+        '\told_cred = override_creds(override_cred);\n'
+        'retry:\n'
+        '\tres = user_path_at(dfd, filename, lookup_flags, &path);\n'
+    )
+    if text.count(retry_anchor) != 1:
+        raise SystemExit('fs/open.c: do_faccessat retry anchor missing or not unique (%d)'
+                         % text.count(retry_anchor))
+    retry_new = (
+        '\told_cred = override_creds(override_cred);\n'
+        'retry:\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t{\n'
+        '\t\tstruct filename *fname = getname_flags(filename, lookup_flags, NULL);\n'
+        '\n'
+        '\t\tif (static_branch_likely(&ksu_su_compat_enabled))\n'
+        '\t\t\tksu_handle_faccessat(&dfd, &fname, &mode, NULL);\n'
+        '\t\tres = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n'
+        '\t}\n'
+        '#else\n'
+        '\tres = user_path_at(dfd, filename, lookup_flags, &path);\n'
+        '#endif\n'
+    )
+    text = text.replace(retry_anchor, retry_new, 1)
+    save(path, text.split('\n'))
+    print('fs/open.c: Nova SUSFS faccessat wired (getname_flags + filename_lookup, su_compat gate)')
+
+
+def fix_read_write_nova(root):
+    """SukiSU-Nova SUSFS-Inline sys_read wiring: the delta ships the KSUN
+    flag variant (ksu_init_rc_hook bool, MANUAL_HOOK guard); Nova's SUSFS ABI
+    is the1-arg handler gated at the call site by the
+    ksu_is_init_rc_hook_enabled static key (ksud_integration.c comment:
+    'Referenced by the SUSFS fs/read_write.c ... inline hooks')."""
+    path = root + '/fs/read_write.c'
+    if not os.path.exists(path):
+        print('fs/read_write.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_init_rc_hook' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern bool ksu_init_rc_hook __read_mostly;\n'
+            'extern void ksu_handle_sys_read(unsigned int fd);\n'
+            '#endif\n\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('fs/read_write.c: KSUN sys_read decl block not found')
+        text = text.replace(old_decl, '', 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tif (unlikely(ksu_init_rc_hook))\n'
+            '\t\tksu_handle_sys_read(fd);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('fs/read_write.c: KSUN sys_read call block not found')
+        text = text.replace(old_call, '', 1)
+        print('fs/read_write.c: removed KSUN flag sys_read wiring')
+    if 'ksu_handle_sys_read(' in text:
+        save(path, text.split('\n'))
+        print('fs/read_write.c: ksu_handle_sys_read already present, skipping add')
+        return
+    anchor = (
+        'SYSCALL_DEFINE3(read, unsigned int, fd, char __user *, buf, size_t, count)\n'
+        '{\n'
+    )
+    if text.count(anchor) != 1:
+        raise SystemExit('fs/read_write.c: read syscall anchor missing or not unique (%d)'
+                         % text.count(anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct static_key_true ksu_is_init_rc_hook_enabled;\n'
+        'extern void ksu_handle_sys_read(unsigned int fd);\n'
+        '#endif\n'
+        '\n'
+    )
+    call = (
+        '\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\tif (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))\n'
+        '\t\tksu_handle_sys_read(fd);\n'
+        '#endif\n'
+    )
+    text = text.replace(anchor, decl + anchor + call, 1)
+    save(path, text.split('\n'))
+    print('fs/read_write.c: Nova SUSFS sys_read wired (static key gate, 1-arg)')
+
+
+def fix_stat_nova(root):
+    """SukiSU-Nova SUSFS-Inline stat wiring: same restructure as
+    fix_stat_bakasu, plus the ksu_su_compat_enabled call-site gate Nova's
+    sucompat.c requires for fs/stat.c."""
+    path = root + '/fs/stat.c'
+    if not os.path.exists(path):
+        print('fs/stat.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_handle_stat(&dfd, &fname' in text:
+        print('fs/stat.c: Nova SUSFS stat wiring already present, skipping')
+        return
+    removed = 0
+    old_ext = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        'extern int ksu_handle_stat(int *dfd, const char __user **filename_user,\n'
+        '\t\t\t   int *flags);\n'
+        '#endif\n'
+    )
+    if old_ext in text:
+        text = text.replace(old_ext, '', 1)
+        removed += 1
+    old_call = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        '\tksu_handle_stat(&dfd, &filename, &flag);\n'
+        '#endif\n'
+    )
+    n = text.count(old_call)
+    if n:
+        text = text.replace(old_call, '')
+        removed += n
+    old_dfd = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+        '\tint ksu_dfd = (int)dfd;\n'
+        '\n'
+        '\tksu_handle_stat(&ksu_dfd, &filename, &flag);\n'
+        '\tdfd = ksu_dfd;\n'
+        '#endif\n'
+    )
+    if old_dfd in text:
+        text = text.replace(old_dfd, '', 1)
+        removed += 1
+    if removed:
+        print('fs/stat.c: removed %d KSUN user-pointer ksu_handle_stat block(s)' % removed)
+    vfs_anchor = (
+        'int vfs_statx_fd(unsigned int fd, struct kstat *stat,\n'
+        '\t\t u32 request_mask, unsigned int query_flags)\n'
+        '{\n'
+    )
+    if text.count(vfs_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx_fd anchor missing or not unique (%d)'
+                         % text.count(vfs_anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct static_key_true ksu_su_compat_enabled;\n'
+        'extern struct static_key_true ksu_is_init_rc_hook_enabled;\n'
+        'extern struct filename *getname_flags(const char __user *, int, int *);\n'
+        'extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);\n'
+        'extern void ksu_handle_vfs_fstat(int fd, loff_t *kstat_size_ptr);\n'
+        'extern int filename_lookup(int dfd, struct filename *name, unsigned flags,\n'
+        '\t\t\t   struct path *path, struct path *root);\n'
+        '#endif\n'
+        '\n'
+    )
+    text = text.replace(vfs_anchor, decl + vfs_anchor, 1)
+    retry_anchor = (
+        'retry:\n'
+        '\terror = user_path_at(dfd, filename, lookup_flags, &path);\n'
+    )
+    if text.count(retry_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx retry anchor missing or not unique (%d)'
+                         % text.count(retry_anchor))
+    retry_new = (
+        'retry:\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t{\n'
+        '\t\tstruct filename *fname = getname_flags(filename, lookup_flags, NULL);\n'
+        '\n'
+        '\t\tif (static_branch_likely(&ksu_su_compat_enabled))\n'
+        '\t\t\tksu_handle_stat(&dfd, &fname, &flags);\n'
+        '\t\terror = filename_lookup(dfd, fname, lookup_flags, &path, NULL);\n'
+        '\t}\n'
+        '#else\n'
+        '\terror = user_path_at(dfd, filename, lookup_flags, &path);\n'
+        '#endif\n'
+    )
+    text = text.replace(retry_anchor, retry_new, 1)
+    fd_anchor = (
+        '\t\terror = vfs_getattr(&f.file->f_path, stat,\n'
+        '\t\t\t\t    request_mask, query_flags);\n'
+        '\t\tfdput(f);\n'
+    )
+    if text.count(fd_anchor) != 1:
+        raise SystemExit('fs/stat.c: vfs_statx_fd anchor missing or not unique (%d)'
+                         % text.count(fd_anchor))
+    fd_new = (
+        '\t\terror = vfs_getattr(&f.file->f_path, stat,\n'
+        '\t\t\t\t    request_mask, query_flags);\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\t\tif (static_branch_unlikely(&ksu_is_init_rc_hook_enabled))\n'
+        '\t\t\tksu_handle_vfs_fstat(fd, &stat->size);\n'
+        '#endif\n'
+        '\t\tfdput(f);\n'
+    )
+    text = text.replace(fd_anchor, fd_new, 1)
+    save(path, text.split('\n'))
+    print('fs/stat.c: Nova SUSFS stat/vfs_fstat wired (su_compat + init_rc static key gates)')
+
+
+def fix_input_nova(root):
+    """SukiSU-Nova SUSFS-Inline input wiring: replace the KSUN runtime-flag
+    variant (ksu_input_hook bool, absent from Nova) with the ABI Nova
+    documents for drivers/input/input.c: extern struct static_key_true
+    ksu_is_input_hook_enabled, tested with static_branch_unlikely() at the
+    call site."""
+    path = root + '/drivers/input/input.c'
+    if not os.path.exists(path):
+        print('drivers/input/input.c: not present, skipping')
+        return
+    text = '\n'.join(load(path))
+    if 'ksu_input_hook' in text:
+        old_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            'extern bool ksu_input_hook __read_mostly;\n'
+            'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+            '\t\t\t\t\t unsigned int *code, int *value);\n'
+            '#endif\n'
+        )
+        new_decl = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+            '#include <linux/jump_label.h>\n'
+            'extern struct static_key_true ksu_is_input_hook_enabled;\n'
+            'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+            '\t\t\t\t\t unsigned int *code, int *value);\n'
+            '#endif\n'
+        )
+        if old_decl not in text:
+            raise SystemExit('drivers/input/input.c: KSUN decl block not found for rewrite')
+        text = text.replace(old_decl, new_decl, 1)
+        old_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_MANUAL_HOOK)\n'
+            '\tif (unlikely(ksu_input_hook))\n'
+            '\t\tksu_handle_input_handle_event(&type, &code, &value);\n'
+            '#endif\n'
+        )
+        new_call = (
+            '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+            '\tif (static_branch_unlikely(&ksu_is_input_hook_enabled))\n'
+            '\t\tksu_handle_input_handle_event(&type, &code, &value);\n'
+            '#endif\n'
+        )
+        if old_call not in text:
+            raise SystemExit('drivers/input/input.c: KSUN call block not found for rewrite')
+        text = text.replace(old_call, new_call, 1)
+        save(path, text.split('\n'))
+        print('drivers/input/input.c: rewrote KSUN flag hook to Nova static-key gated call')
+        return
+    if 'ksu_handle_input_handle_event(' in text:
+        print('drivers/input/input.c: input hook already present, skipping')
+        return
+    anchor = (
+        'void input_event(struct input_dev *dev,\n'
+        '\t\t unsigned int type, unsigned int code, int value)\n'
+        '{\n'
+        '\tunsigned long flags;\n'
+    )
+    if text.count(anchor) != 1:
+        raise SystemExit('drivers/input/input.c: input_event anchor missing or not unique (%d)'
+                         % text.count(anchor))
+    decl = (
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '#include <linux/jump_label.h>\n'
+        'extern struct static_key_true ksu_is_input_hook_enabled;\n'
+        'extern int ksu_handle_input_handle_event(unsigned int *type,\n'
+        '\t\t\t\t\t unsigned int *code, int *value);\n'
+        '#endif\n'
+        '\n'
+    )
+    call = (
+        '\n'
+        '#if defined(CONFIG_KSU) && defined(CONFIG_KSU_SUSFS)\n'
+        '\tif (static_branch_unlikely(&ksu_is_input_hook_enabled))\n'
+        '\t\tksu_handle_input_handle_event(&type, &code, &value);\n'
+        '#endif\n'
+    )
+    text = text.replace(anchor, decl + anchor + call, 1)
+    save(path, text.split('\n'))
+    print('drivers/input/input.c: Nova ksu_handle_input_handle_event wired (static key gate)')
+
+
 def main():
     args = sys.argv[1:]
     if not args or len(args) > 3:
-        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu]')
+        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu|nova]')
     root = args[0]
     delta_patch = None
     bakasu = False
+    nova = False
     for a in args[1:]:
         if a == 'bakasu':
             bakasu = True
+        elif a == 'nova':
+            nova = True
         else:
             delta_patch = a
-    if bakasu:
+    if bakasu and nova:
+        raise SystemExit('bakasu and nova modes are mutually exclusive')
+    if nova:
+        fix_exec_nova(root)
+        fix_open_nova(root)
+        fix_read_write_nova(root)
+        fix_stat_nova(root)
+        fix_reboot_bakasu(root)
+        fix_setresuid_bakasu(root)
+        fix_input_nova(root)
+        expose_filename_lookup(root)
+    elif bakasu:
         fix_exec_bakasu(root)
         fix_open_bakasu(root)
         fix_read_write_bakasu(root)
@@ -969,7 +1405,10 @@ def main():
     fix_label_declarations(root, delta_patch)
     fix_inotify_header(root)
     fix_path_umount(root)
-    if bakasu:
+    if nova:
+        relax_manual_guards(root)
+        print('nova mode: KSUN flag/syscall-entry wiring replaced with SukiSU-Nova SUSFS-Inline call sites (static-key gated)')
+    elif bakasu:
         relax_manual_guards(root)
         print('bakasu mode: KSUN flag/syscall-entry wiring replaced with SUSFS-Inline call sites')
     print('hook fixups complete')
