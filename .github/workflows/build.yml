@@ -3463,7 +3463,19 @@ jobs:
             # feature/selinux_hide defines ksu_selinux_hide_enabled/_init/
             # _exit/handle_post_fs_data/... (enabled=false by default) and
             # is intentionally kept as part of the BakaSU driver.
-            if grep -Eq '[[:space:]](ksu_selinux_hide_should_filter_current|ksu_selinux_hide_pre_ksu_type_table|ksu_selinux_hide_reject_hidden_context|ksu_selinux_hide_is_hidden_type|ksu_selinux_hide_trusted_context_to_secid)$' "$OUT/vmlinux.symbols"; then
+            if [ "${OSS_FINASU:-false}" = "true" ]; then
+              # FinaSU also ships its own SELinux-hide feature upstream, but
+              # it needs struct selinux_policy (5.x+) so the 4.19 build
+              # replaces feature/selinux_hide.c with an inert stub whose
+              # ksu_selinux_hide_* names are no-ops (return false/NULL).
+              # The KSUN v8 series lives only in the excluded
+              # security/selinux delta hunks + ksu_selinux_hide.h, so
+              # require the stub instead of symbol absence.
+              if ! grep -q 'Linux 4.19 stub for FinaSU SELinux hide' "$FINASU_DIR/kernel/feature/selinux_hide.c"; then
+                fail_oss 'FinaSU inert hide stub missing; unexpected selinux_hide.c in FinaSU build.'
+              fi
+              echo '- SELinux hide: FinaSU upstream feature inert-stubbed for 4.19 (5.x-only APIs); KSUN hide-v8 excluded with the security/selinux delta.'
+            elif grep -Eq '[[:space:]](ksu_selinux_hide_should_filter_current|ksu_selinux_hide_pre_ksu_type_table|ksu_selinux_hide_reject_hidden_context|ksu_selinux_hide_is_hidden_type|ksu_selinux_hide_trusted_context_to_secid)$' "$OUT/vmlinux.symbols"; then
               fail_oss 'KSUN SELinux-hide v8 symbols present in the no-hide root build.'
             fi
             if grep -Eq '[[:space:]]ksu_handle_execve_ksud$' "$OUT/vmlinux.symbols"; then
