@@ -38,13 +38,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_vanilla:
+        description: "Build the pure vanilla OSS + CXF4 + G85 connectivity kernel (no root integration at all: no KSUN/BakaSU/Nova/FinaSU, no delta, no SUSFS, no KPM) with KALLSYMS_ALL for later offline FolkPatch/KernelPatch experiments"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -523,7 +528,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -895,7 +900,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1250,7 +1255,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1346,12 +1351,14 @@ jobs:
           OSS_BAKASU_INPUT: ${{ inputs.oss_cxf4_bakasu }}
           OSS_NOVA_INPUT: ${{ inputs.oss_cxf4_nova }}
           OSS_FINASU_INPUT: ${{ inputs.oss_cxf4_finasu }}
+          OSS_VANILLA_INPUT: ${{ inputs.oss_cxf4_vanilla }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
           echo "OSS_BAKASU=$OSS_BAKASU_INPUT" >> "$GITHUB_ENV"
           echo "OSS_NOVA=$OSS_NOVA_INPUT" >> "$GITHUB_ENV"
           echo "OSS_FINASU=$OSS_FINASU_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_VANILLA=$OSS_VANILLA_INPUT" >> "$GITHUB_ENV"
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1360,7 +1367,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1694,6 +1701,16 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           delta="$GITHUB_WORKSPACE/scripts/oss-cxf4/kernel-delta.patch"
           mkdir -p out
+          if [ "${OSS_VANILLA:-false}" = "true" ]; then
+            {
+              echo
+              echo '## Production kernel integration delta'
+              echo
+              echo '- Skipped: pure vanilla build (no delta, no SUSFS kernel side, no root hook call sites, no root integration).'
+            } >> "$report"
+            echo 'Delta + fixups skipped for vanilla no-root build'
+            exit 0
+          fi
           if [[ ! -f "$delta" ]]; then
             echo "::error title=OSS CxF4 build::scripts/oss-cxf4/kernel-delta.patch is missing from the checkout"
             echo 'kernel-delta.patch is missing from the checkout.' >> "$report"
@@ -1813,7 +1830,7 @@ jobs:
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
         shell: bash
-        if: env.OSS_BAKASU != 'true' && env.OSS_NOVA != 'true' && env.OSS_FINASU != 'true'
+        if: env.OSS_BAKASU != 'true' && env.OSS_NOVA != 'true' && env.OSS_FINASU != 'true' && env.OSS_VANILLA != 'true'
         run: |
           set -Eeuo pipefail
           report="$GITHUB_WORKSPACE/oss-report.md"
@@ -3079,6 +3096,24 @@ jobs:
               fail_oss 'The unverified SUS_PATH UID-filter variant must not be enabled.'
             fi
             echo 'BakaSU v1.0.0 tag pin and SUSFS v2.4.0 kernel side verified'
+          elif [ "${OSS_VANILLA:-false}" = "true" ]; then
+            echo '=== Vanilla no-root source verification ==='
+            if [[ -e "$OSS_ROOT/drivers/kernelsu" ]]; then
+              fail_oss 'Root driver tree (drivers/kernelsu) present in a vanilla build.'
+            fi
+            if [[ -e "$OSS_ROOT/KernelSU" ]]; then
+              fail_oss 'KernelSU tree present in a vanilla build.'
+            fi
+            if [[ -e "$OSS_ROOT/fs/susfs.c" ]]; then
+              fail_oss 'SUSFS kernel side (fs/susfs.c) present in a vanilla build.'
+            fi
+            if [[ -e "$OSS_ROOT/include/linux/susfs.h" ]]; then
+              fail_oss 'SUSFS headers present in a vanilla build.'
+            fi
+            if grep -rqE 'config KSU([[:space:]]|$)' "$OSS_ROOT/drivers" 2>/dev/null; then
+              fail_oss 'KSU Kconfig symbol present in a vanilla build.'
+            fi
+            echo 'Vanilla tree verified: no root driver, no SUSFS, no KSU Kconfig'
           else
           echo '=== KernelSU-Next source pin ==='
           test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
@@ -3335,8 +3370,13 @@ jobs:
             echo
             echo '## Configuration'
             echo
-            echo "- Defconfig: \`$OSS_DEFCONFIG\` (OSS stock) plus the production root/board override set"
-            echo '- All required root, board, and parity config assertions passed.'
+            if [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo "- Defconfig: \`$OSS_DEFCONFIG\` (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept)"
+              echo '- Pure vanilla: no CONFIG_KSU*, no SUSFS, no KPM; root config requirements skipped by design (symbols absent from the tree); board and parity assertions passed.'
+            else
+              echo "- Defconfig: \`$OSS_DEFCONFIG\` (OSS stock) plus the production root/board override set"
+              echo '- All required root, board, and parity config assertions passed.'
+            fi
           } >> "$report"
 
           echo '=== Target UAPI headers for KSUN preinit ==='
@@ -3432,7 +3472,25 @@ jobs:
 
           echo '=== Root symbol verification ==='
           "$CLANG_BIN/llvm-nm" "$OUT/vmlinux" > "$OUT/vmlinux.symbols"
-          if [ "${OSS_NOVA:-false}" = "true" ]; then
+          if [ "${OSS_VANILLA:-false}" = "true" ]; then
+            # Vanilla gate: the Image must contain NO root integration at all.
+            required_symbols=()
+            for root_symbol in kernelsu_init susfs_init; do
+              if grep -Eq "[[:space:]]${root_symbol}$" "$OUT/vmlinux.symbols"; then
+                fail_oss "Root symbol linked into vanilla vmlinux: $root_symbol"
+              fi
+            done
+            if grep -Eq '[[:space:]]ksu_handle_' "$OUT/vmlinux.symbols"; then
+              fail_oss 'ksu_handle_* root hook symbol linked into vanilla vmlinux.'
+            fi
+            if grep -Eq '[[:space:]]ksu_' "$OUT/vmlinux.symbols"; then
+              fail_oss 'ksu_* root symbol linked into vanilla vmlinux.'
+            fi
+            if grep -Eq '[[:space:]]susfs_' "$OUT/vmlinux.symbols"; then
+              fail_oss 'susfs_* symbol linked into vanilla vmlinux (SUSFS must not be applied).'
+            fi
+            echo '- Vanilla gate passed: kernelsu_init/susfs_init/ksu_*/susfs_* all absent from vmlinux.'
+          elif [ "${OSS_NOVA:-false}" = "true" ]; then
             required_symbols=(
               kernelsu_init
               ksu_handle_execveat
@@ -3564,7 +3622,9 @@ jobs:
             fail_oss 'Unresolved KernelSU/SUSFS symbol remains in final vmlinux.'
           fi
           {
-            if [ "${OSS_NOVA:-false}" = "true" ]; then
+            if [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo '- Vanilla gate: kernelsu_init/susfs_init/ksu_*/susfs_* all absent from vmlinux; no unresolved root symbols (there are none).'
+            elif [ "${OSS_NOVA:-false}" = "true" ]; then
               echo '- All required SukiSU-Nova/SUSFS symbols linked (incl. su_compat/init_rc/input static keys and ksu_handle_post_execveat_sucompat); no KSUN hide-v8 symbols; no unresolved root symbols.'
             elif [ "${OSS_FINASU:-false}" = "true" ]; then
               echo '- All required FinaSU/SUSFS symbols linked (incl. execveat/preinit call sites and init_rc/input static keys); no KSUN hide-v8 symbols; no unresolved root symbols.'
@@ -3642,6 +3702,9 @@ jobs:
           elif [ "${OSS_BAKASU:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-bakasu-v1.0.0-susfs-v2.4.0'
             zip_name='kernel-samsung-a05m-OSS-CXF4-bakasu-v1.0.0-susfs-v2.4.0'
+          elif [ "${OSS_VANILLA:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
           elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
@@ -3660,7 +3723,11 @@ jobs:
             if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
               echo "Wi-Fi/BT fix round: official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); G85-JDM connectivity drivers ported (connectivity/{bt,wlan,fmradio,gps,connfem} + common glue, Makefile/Kconfig from G85); connectivity diff vs G85-JDM in the CI report"
             fi
-            echo "Integration: scripts/oss-cxf4/kernel-delta.patch applied to the OSS tree; rejected files: ${rej_count}"
+            if [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo 'Integration: NONE (pure vanilla) -- production delta, SUSFS kernel side and all root integration deliberately not applied'
+            else
+              echo "Integration: scripts/oss-cxf4/kernel-delta.patch applied to the OSS tree; rejected files: ${rej_count}"
+            fi
             if [ "${OSS_NOVA:-false}" = "true" ]; then
               echo 'Root integration: SukiSU-Nova builtin-new pin 5a3ec4145059ed2c4f22c70a16a28a616e104c33 (2026-11-16, non-GKI unity build at drivers/kernelsu); recommended manager APK: SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk (release v3.0.0, com.sukisu.nova)'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols, AVC log spoofing (KSU_SUSFS_AVC_LOG_SPOOFING added to Nova Kconfig at CI time)'
@@ -3683,18 +3750,28 @@ jobs:
               echo 'SELinux-hide: BakaSU upstream feature/selinux_hide kept as shipped (default disabled; not the KSUN hide-v8 series, which is excluded); KernelSU-Next: NOT present'
               echo 'SU-path audit: BakaSU/ksud does NOT publish /system/bin/su -- sucompat only redirects allowed-uid access of the literal path to /data/adb/ksu/bin/ksud, and ksud assets are bootctl/busybox/waitsys only; a physical /system/bin/su is a leftover from a prior root/module. Kernel mitigation in this Image: /system/bin/su, /system/xbin/su, /sbin/su, /su/bin/su auto-registered as SUSFS sus_path at post-fs-data and boot-completed -> umounted apps with uid >= 10000 get ENOENT on stat/open/exec; allowed root shells unaffected (path-string redirect before lookup; root/shell uids outside the umounted-app gate). Userspace: delete the leftover file (check /data/adb/modules/*/system/bin/su) and add the detector app to the umount denylist; BakaSU built-in SUSFS manager can manage the same sus_path entries and re-applies them each boot'
               echo 'Connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
+            elif [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo 'Root integration: NONE -- pure vanilla build (no KernelSU-Next, no BakaSU, no SukiSU-Nova, no FinaSU, no Magisk; no root manager in this Image)'
+              echo 'SUSFS: NOT applied (no delta, no SUSFS kernel side, no susfs_* symbols; vmlinux gated free of kernelsu_init/susfs_init/ksu_*/susfs_*)'
+              echo 'KALLSYMS: CONFIG_KALLSYMS=y + CONFIG_KALLSYMS_ALL=y (prepared for later offline FolkPatch/KernelPatch boot.img experiments; no CONFIG_KSU*, no KPM built-in)'
+              echo 'SELinux-hide: NOT applied (no hide series of any kind)'
+              echo 'Connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
             else
               echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
             fi
-            if [ "${OSS_FINASU:-false}" = "true" ]; then
+            if [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
+            elif [ "${OSS_FINASU:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, FinaSU root hooks, KPROBES=y per FinaSU Kconfig)"
             else
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus production root/board overrides (KALLSYMS_ALL, MTK_COMBO_BT, non-kprobe root hooks, kprobes off)"
             fi
             echo 'Toolchain: Android clang r383902 + Arm GNU GCC 14.2 (production CI style; same lineage as this Samsung OSS tree)'
-            if [ "${OSS_NOVA:-false}" = "true" ]; then
+            if [ "${OSS_VANILLA:-false}" = "true" ]; then
+              echo 'Hook backend: NONE (pure vanilla; CONFIG_KSU/SUSFS/KPM absent, no root hooks of any kind)'
+            elif [ "${OSS_NOVA:-false}" = "true" ]; then
               echo 'Hook backend: CONFIG_KSU_SUSFS=y + CONFIG_KSU_SUSFS_INLINE_HOOK=y (SukiSU-Nova SUSFS Inline); Kprobes, KPM, syscall-table and branch-link hooks disabled'
             elif [ "${OSS_FINASU:-false}" = "true" ]; then
               echo 'Hook backend: CONFIG_KSU_SUSFS=y + CONFIG_KSU_HOOK_SUSFS_INLINE=y (FinaSU SUSFS Inline); KPROBES=y/KRETPROBES=y required by FinaSU Kconfig; tracepoint backend and KSU_MANUAL_HOOK off'
