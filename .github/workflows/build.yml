@@ -1847,9 +1847,9 @@ jobs:
           export BAKASU_DIR="$RUNNER_TEMP/bakasu"
           echo "BAKASU_DIR=$BAKASU_DIR" >> "$GITHUB_ENV"
           git clone https://github.com/Baka-SU/BakaSU "$BAKASU_DIR"
-          git -C "$BAKASU_DIR" checkout --detach 963810b7a14406599ced98b8d64107921b01a951
+          git -C "$BAKASU_DIR" checkout --detach 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac
           pin_sha="$(git -C "$BAKASU_DIR" rev-parse HEAD)"
-          expect_sha="963810b7a14406599ced98b8d64107921b01a951"
+          expect_sha="5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
             echo "::error title=OSS CxF4 BakaSU::BakaSU pin mismatch: got $pin_sha want $expect_sha"
             exit 1
@@ -1935,18 +1935,89 @@ jobs:
               print('throne_tracker.c: sus_path app strings call already absent')
           else:
               raise SystemExit('throne_tracker.c: parse_sus_path_app_strings pattern changed; refusing to build')
+
+          # SU-path exposure audit mitigation: neither BakaSU's kernel nor ksud
+          # ever creates /system/bin/su (sucompat only redirects allowed-uid
+          # access of the literal path to ksud; ksud assets are bootctl/busybox/
+          # waitsys only). A physical su on device is a leftover from a prior
+          # root/module. Flag the common su locations as SUSFS sus_path from
+          # kernel code at post-fs-data/boot-completed so umounted apps with
+          # uid >= 10000 see ENOENT on stat/open/exec of those paths; allowed
+          # root shells keep working (sucompat's redirect matches the path
+          # string before any lookup, and root/shell uids are outside the
+          # umounted-app uid gate). Missing files are skipped silently.
+          bp = Path(os.environ['BAKASU_DIR']) / 'kernel/runtime/boot_event.c'
+          bt = bp.read_text()
+          if 'ksu_register_default_su_sus_paths' not in bt:
+              inc_anchor = '#include <linux/version.h>'
+              if inc_anchor not in bt:
+                  raise SystemExit('boot_event.c include anchor missing; refusing to build')
+              inc_block = (inc_anchor + '\n'
+                           '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                           '#include <linux/susfs_def.h>\n'
+                           '#endif')
+              bt = bt.replace(inc_anchor, inc_block, 1)
+              fn_anchor = 'void on_post_fs_data(void)'
+              if bt.count(fn_anchor) != 1:
+                  raise SystemExit('boot_event.c on_post_fs_data anchor not unique; refusing to build')
+              fn_block = (
+                  '#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                  '/* Default SUSFS sus_path registration for common su locations.\n'
+                  ' * BakaSU never publishes /system/bin/su itself; this only hides\n'
+                  ' * a leftover physical file from umounted apps (uid >= 10000). */\n'
+                  'static void ksu_register_default_su_sus_paths(void)\n'
+                  '{\n'
+                  '    static const char *const su_locations[] = {\n'
+                  '        "/system/bin/su", "/system/xbin/su",\n'
+                  '        "/sbin/su", "/su/bin/su",\n'
+                  '    };\n'
+                  '    struct path path;\n'
+                  '    struct inode *inode;\n'
+                  '    unsigned int i;\n'
+                  '\n'
+                  '    for (i = 0; i < sizeof(su_locations) / sizeof(su_locations[0]); i++) {\n'
+                  '        if (kern_path(su_locations[i], LOOKUP_FOLLOW, &path))\n'
+                  '            continue;\n'
+                  '        inode = d_backing_inode(path.dentry);\n'
+                  '        if (inode && inode->i_mapping)\n'
+                  '            set_bit(AS_FLAGS_SUS_PATH, &inode->i_mapping->flags);\n'
+                  '        path_put(&path);\n'
+                  '    }\n'
+                  '}\n'
+                  '#endif /* CONFIG_KSU_SUSFS_SUS_PATH */\n'
+                  '\n')
+              bt = bt.replace(fn_anchor, fn_block + fn_anchor, 1)
+              post_anchor = 'pr_info("on_post_fs_data!\\n");'
+              if bt.count(post_anchor) != 1:
+                  raise SystemExit('boot_event.c post_fs_data pr_info anchor not unique; refusing to build')
+              bt = bt.replace(post_anchor,
+                              post_anchor + '\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                              '    ksu_register_default_su_sus_paths();\n'
+                              '#endif', 1)
+              boot_anchor = 'pr_info("on_boot_completed!\\n");'
+              if bt.count(boot_anchor) != 1:
+                  raise SystemExit('boot_event.c boot_completed pr_info anchor not unique; refusing to build')
+              bt = bt.replace(boot_anchor,
+                              boot_anchor + '\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n'
+                              '    ksu_register_default_su_sus_paths();\n'
+                              '#endif', 1)
+              bp.write_text(bt)
+              print('boot_event.c: default su sus_path registration wired (post-fs-data + boot-completed)')
+          else:
+              print('boot_event.c: su sus_path registration already present')
           PYEOF
           {
             echo
             echo '## BakaSU + SUSFS v2.4.0 integration'
             echo
-            echo "- BakaSU: master pin $pin_sha (2026-12-15; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; master chosen for the full feature set (incl. the priority-UID-filter supercall added by 0799a678); tag v4.1.0 lacks the LINUX_VERSION_CODE >= 5.0 guard around MODULE_IMPORT_NS and does not compile on 4.19; the three post-v2.4.0 susfs references master gained in 0799a678 (CMD_SUSFS_SET_SUS_PATH_UID_FILTER, susfs_set_sus_path_uid_filter, susfs_parse_sus_path_app_strings) are shimmed out at CI time so SUSFS stays exactly v2.4.0)"
-            echo '- Recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (BakaSU project release v4.2.0-rc3, latest manager build; official KernelSU/KOWSU managers also work via multi-manager support)'
+            echo "- BakaSU: tag v1.0.0 pin $pin_sha (released 2026-12-19; github.com/Baka-SU/BakaSU; non-GKI driver linked as drivers/kernelsu; v1.0.0 ships the redesigned manager, built-in SUSFS UI/ksud apply, upstream-aligned selinux_hide/policydb and multi-manager; the three post-v2.4.0 susfs references (CMD_SUSFS_SET_SUS_PATH_UID_FILTER, susfs_set_sus_path_uid_filter, susfs_parse_sus_path_app_strings) are shimmed out at CI time so SUSFS stays exactly v2.4.0)"
+            echo '- Recommended manager APK: BakaSU_v1.0.0_35341-arm64-v8a-release.apk (BakaSU project release v1.0.0, arm64 build for SM-A055F; the universal variant BakaSU_v1.0.0_35341-universal-release.apk also works; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
             echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU)'
             echo '- BakaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support; its ksu_selinux_hide_* name-list entries are inert strings in this build)'
-            echo '- Compat shims (BakaSU master vs pinned SUSFS v2.4.0): (1) dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while v2.4.0 gates susfs_set_avc_log_spoofing behind it); (2) dispatch.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER case removed; (3) throne_tracker.c susfs_parse_sus_path_app_strings() call removed -- (2)(3) are SUSFS >v2.4.0 surface added by master commit 0799a678; each is the sole reference, verified by full kernel/ symbol scan'
-            echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
+            echo '- Compat shims (BakaSU v1.0.0 vs pinned SUSFS v2.4.0): (1) dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while v2.4.0 gates susfs_set_avc_log_spoofing behind it); (2) dispatch.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER case removed; (3) throne_tracker.c susfs_parse_sus_path_app_strings() call removed -- (2)(3) are SUSFS >v2.4.0 surface; each is the sole reference, re-verified against the v1.0.0 tree by full kernel/ symbol scan'
+            echo '- SELinux-hide: BakaSU upstream feature/selinux_hide KEPT as shipped (default disabled, no v8 names); KernelSU-Next and KSUN hide-v8: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
+            echo '- SU-path exposure audit: BakaSU/ksud does NOT create or publish /system/bin/su (kernel sucompat only redirects allowed-uid access of the literal path to /data/adb/ksu/bin/ksud; ksud embedded assets are bootctl/busybox/waitsys only) -- a physical /system/bin/su on device is a leftover from a prior root/module; kernel mitigation applied: /system/bin/su, /system/xbin/su, /sbin/su and /su/bin/su are auto-registered as SUSFS sus_path at post-fs-data and boot-completed so umounted apps with uid >= 10000 see ENOENT, while allowed root shells stay unaffected; userspace steps: remove the leftover file (check /data/adb/modules/*/system/bin/su) and add the detector app to the manager umount denylist'
           } >> "$report"
 
       - name: Integrate pinned SukiSU-Nova (builtin-new) and SUSFS kernel side
@@ -3000,9 +3071,14 @@ jobs:
             echo 'FinaSU pin and SUSFS v2.4.0 kernel side verified'
           elif [ "${OSS_BAKASU:-false}" = "true" ]; then
             echo '=== BakaSU source pin ==='
-            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '963810b7a14406599ced98b8d64107921b01a951'
+            test "$(git -C "$BAKASU_DIR" rev-parse HEAD)" = '5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac'
+            test "$(git -C "$BAKASU_DIR" describe --tags --exact-match HEAD)" = 'v1.0.0'
             grep -qF '#define SUSFS_VERSION' "$OSS_ROOT/include/linux/susfs.h"
-            echo 'BakaSU master pin and SUSFS v2.4.0 kernel side verified'
+            if grep -Eq 'CMD_SUSFS_SET_SUS_PATH_UID_FILTER|susfs_parse_sus_path_app_strings' \
+                "$OSS_ROOT/fs/susfs.c" "$OSS_ROOT/include/linux/susfs.h" "$OSS_ROOT/include/linux/susfs_def.h"; then
+              fail_oss 'The unverified SUS_PATH UID-filter variant must not be enabled.'
+            fi
+            echo 'BakaSU v1.0.0 tag pin and SUSFS v2.4.0 kernel side verified'
           else
           echo '=== KernelSU-Next source pin ==='
           test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
@@ -3564,8 +3640,8 @@ jobs:
             artifact_name='samsung-a05m-OSS-CXF4-finasu-susfs-v2.4.0'
             zip_name='kernel-samsung-a05m-OSS-CXF4-finasu-susfs-v2.4.0'
           elif [ "${OSS_BAKASU:-false}" = "true" ]; then
-            artifact_name='samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
-            zip_name='kernel-samsung-a05m-OSS-CXF4-bakasu-susfs-v2.4.0'
+            artifact_name='samsung-a05m-OSS-CXF4-bakasu-v1.0.0-susfs-v2.4.0'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-bakasu-v1.0.0-susfs-v2.4.0'
           elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
@@ -3600,10 +3676,13 @@ jobs:
               echo 'SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU own upstream SELinux layer kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
               grep -E -- '-- KernelSU version full:|-- KernelSU Manager signature size:|-- KernelSU Manager signature hash:' out/build.log | sed 's/^/FinaSU build info: /' || true
             elif [ "${OSS_BAKASU:-false}" = "true" ]; then
-              echo 'Root integration: BakaSU master pin 963810b7a14406599ced98b8d64107921b01a951 (2026-12-15, non-GKI driver at drivers/kernelsu); recommended manager APK: ReSukiSU_v4.2.0-rc3_35171-universal-release.apk (project release v4.2.0-rc3)'
+              echo 'Root integration: BakaSU tag v1.0.0 pin 5a0e8dd6cbfe62690d8060a3c3e98d35fe686eac (released 2026-12-19, non-GKI driver at drivers/kernelsu); recommended manager APK: BakaSU_v1.0.0_35341-arm64-v8a-release.apk (project release v1.0.0; universal variant also works); multi-manager support enabled'
               echo 'SUSFS: v2.4.0 NON-GKI kernel side from the production delta (simonpunk surface): sus path/mount/kstat/map, spoof uname/cmdline, open redirect, priority UID filter, enable log, hide susfs symbols; AVC log spoofing not offered by BakaSU Kconfig (documented)'
               echo 'Hook mode: CONFIG_KSU_SUSFS=y (BakaSU SUSFS Inline choice; all KSU_SUSFS_* features depend on it); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU); CONFIG_KSU_MANUAL_HOOK would drop all SUSFS features, so it is not used'
-              echo 'SELinux-hide: NOT present (hide-v8 and KernelSU-Next deliberately excluded); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
+              echo 'KPROBES: OFF (CONFIG_KPROBES is not set; BakaSU Kconfig has no kprobes dependency -- SUSFS Inline/manual path as proven on this base)'
+              echo 'SELinux-hide: BakaSU upstream feature/selinux_hide kept as shipped (default disabled; not the KSUN hide-v8 series, which is excluded); KernelSU-Next: NOT present'
+              echo 'SU-path audit: BakaSU/ksud does NOT publish /system/bin/su -- sucompat only redirects allowed-uid access of the literal path to /data/adb/ksu/bin/ksud, and ksud assets are bootctl/busybox/waitsys only; a physical /system/bin/su is a leftover from a prior root/module. Kernel mitigation in this Image: /system/bin/su, /system/xbin/su, /sbin/su, /su/bin/su auto-registered as SUSFS sus_path at post-fs-data and boot-completed -> umounted apps with uid >= 10000 get ENOENT on stat/open/exec; allowed root shells unaffected (path-string redirect before lookup; root/shell uids outside the umounted-app gate). Userspace: delete the leftover file (check /data/adb/modules/*/system/bin/su) and add the detector app to the umount denylist; BakaSU built-in SUSFS manager can manage the same sus_path entries and re-applies them each boot'
+              echo 'Connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
             else
               echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
