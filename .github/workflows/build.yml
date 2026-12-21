@@ -44,7 +44,7 @@ on:
         default: false
         type: boolean
       oss_cxf4_nomount:
-        description: "KSUN production path (legacy + SUSFS v2.4.0 + hide-v8 + OSS/CXF4/G85) PLUS the NoMount kernel engine built-in (CONFIG_NOMOUNT=y, maxsteeel/nomount); single metamodule engine, no Magic Mount/ZeroMount"
+        description: "KSUN production path (legacy + SUSFS v2.4.0 + hide-v8 + OSS/CXF4/G85) PLUS the NoMount-Suite Prism engine built-in (CONFIG_NOMOUNT=y, Bouteillepleine/NoMount-Suite hookless/); single metamodule engine, no Magic Mount/ZeroMount, no maxsteeel/nomount"
         required: false
         default: false
         type: boolean
@@ -2982,66 +2982,155 @@ jobs:
             echo '- SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU ships its own SELinux layer upstream, kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
           } >> "$report"
 
-      - name: Integrate NoMount kernel engine (built-in)
+      - name: Integrate NoMount-Suite Prism engine (built-in)
         shell: bash
         if: env.OSS_NOMOUNT == 'true'
         run: |
           set -Eeuo pipefail
           report="$GITHUB_WORKSPACE/oss-report.md"
-          export NOMOUNT_DIR="$RUNNER_TEMP/nomount"
-          echo "NOMOUNT_DIR=$NOMOUNT_DIR" >> "$GITHUB_ENV"
-          git clone --filter=blob:none https://github.com/maxsteeel/nomount "$NOMOUNT_DIR"
-          git -C "$NOMOUNT_DIR" checkout --detach cd1cc931bafe07aafa42a5836fcaef0175a9d05a
-          pin_sha="$(git -C "$NOMOUNT_DIR" rev-parse HEAD)"
-          expect_sha="cd1cc931bafe07aafa42a5836fcaef0175a9d05a"
+          export SUITE_DIR="$RUNNER_TEMP/nomount-suite"
+          echo "SUITE_DIR=$SUITE_DIR" >> "$GITHUB_ENV"
+          git clone --filter=blob:none https://github.com/Bouteillepleine/NoMount-Suite "$SUITE_DIR"
+          git -C "$SUITE_DIR" checkout --detach 74d6c202280ac49a717553ef31c750741f21a1f5
+          pin_sha="$(git -C "$SUITE_DIR" rev-parse HEAD)"
+          expect_sha="74d6c202280ac49a717553ef31c750741f21a1f5"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
-            echo "::error title=OSS CxF4 NoMount::NoMount pin mismatch: got $pin_sha want $expect_sha"
+            echo "::error title=OSS CxF4 NoMount::NoMount-Suite pin mismatch: got $pin_sha want $expect_sha"
             exit 1
           fi
-          for f in Kconfig Makefile nomount.c nomount.h; do
-            if [[ ! -f "$NOMOUNT_DIR/kernel/src/$f" ]]; then
-              echo "::error title=OSS CxF4 NoMount::kernel/src/$f missing from NoMount checkout"
+          for f in hookless/src/nomount.c hookless/src/nomount.h hookless/patches/nomount_kernel_integration.patch hookless/patches/nomount_fionread_file_ioctl.patch; do
+            if [[ ! -f "$SUITE_DIR/$f" ]]; then
+              echo "::error title=OSS CxF4 NoMount::$f missing from NoMount-Suite checkout"
               exit 1
             fi
           done
-          # Method 3 built-in integration from kernel/README.md (copy, not the
-          # upstream setup.sh symlink, so the tree stays self-contained).
-          mkdir -p "$OSS_ROOT/fs/nomount"
-          cp -f "$NOMOUNT_DIR/kernel/src/"* "$OSS_ROOT/fs/nomount/"
-          if ! grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount/' "$OSS_ROOT/fs/Makefile"; then
-            printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> "$OSS_ROOT/fs/Makefile"
+          # Single-engine policy: nothing from any other metamodule may be in the tree.
+          if [[ -e "$OSS_ROOT/fs/nomount" ]]; then
+            echo "::error title=OSS CxF4 NoMount::pre-existing fs/nomount directory (maxsteeel layout); only one metamodule engine may ship"
+            exit 1
           fi
-          if ! grep -qF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig"; then
-            awk '
-              /^endmenu/ { last_match = NR }
-              { lines[NR] = $0 }
-              END {
-                if (last_match == 0) { print "source \"fs/nomount/Kconfig\""; }
-                for (i = 1; i <= NR; i++) {
-                  if (i == last_match) print "source \"fs/nomount/Kconfig\""
-                  print lines[i]
-                }
-              }
-            ' "$OSS_ROOT/fs/Kconfig" > "$OSS_ROOT/fs/Kconfig.tmp" && mv "$OSS_ROOT/fs/Kconfig.tmp" "$OSS_ROOT/fs/Kconfig"
+          if grep -qF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig"; then
+            echo "::error title=OSS CxF4 NoMount::fs/Kconfig already sources maxsteeel's fs/nomount/Kconfig"
+            exit 1
           fi
-          # Asserts: sources present and wired exactly once each.
-          test -f "$OSS_ROOT/fs/nomount/nomount.c"
-          test -f "$OSS_ROOT/fs/nomount/nomount.h"
-          grep -qF 'config NOMOUNT' "$OSS_ROOT/fs/nomount/Kconfig"
-          [[ "$(grep -cF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig")" == "1" ]]
-          [[ "$(grep -cF 'obj-$(CONFIG_NOMOUNT) += nomount/' "$OSS_ROOT/fs/Makefile")" == "1" ]]
-          grep -qF 'select KEYS' "$OSS_ROOT/fs/nomount/Kconfig"
+          # Reject/backup leftovers from earlier patch passes are already copied to
+          # out/delta-rejects; clear them so this step's accounting is exact.
+          find "$OSS_ROOT" -name '*.rej' -delete
+          find "$OSS_ROOT" -name '*.orig' -delete
+          # 1/2 Integration patch: fs/Kconfig (config NOMOUNT), fs/Makefile
+          # (nomount.o), fs/proc/task_mmu.c (maps dev/ino override), fs/xattr.c
+          # (xattr guard). hookless/README.md applies this BEFORE SUSFS; here the
+          # SUSFS delta is already in the tree and its sus_kstat block sits between
+          # the pgoff line and the closing brace of show_map_vma()'s dev/ino block
+          # -- the one anchor that changes. Everything else must land at --fuzz=0;
+          # the task_mmu hunk is then placed by hand from its own reject at the
+          # same anchor, ahead of the SUSFS block so SUSFS behavior stays identical.
+          set +e
+          (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$SUITE_DIR/hookless/patches/nomount_kernel_integration.patch") > "$RUNNER_TEMP/prism-integ.log" 2>&1
+          integ_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/prism-integ.log"
+          if (( integ_rc > 1 )); then
+            echo "::error title=OSS CxF4 NoMount::integration patch failed with exit $integ_rc"
+            exit 1
+          fi
+          new_rej="$(find "$OSS_ROOT" -name '*.rej' | sort)"
+          if [[ -n "$new_rej" && "$new_rej" != "$OSS_ROOT/fs/proc/task_mmu.c.rej" ]]; then
+            echo "::error title=OSS CxF4 NoMount::unexpected rejected hunks (only fs/proc/task_mmu.c may reject against the SUSFS-first tree): $new_rej"
+            exit 1
+          fi
+          python3 - "$OSS_ROOT/fs/proc/task_mmu.c" "$OSS_ROOT/fs/proc/task_mmu.c.rej" <<'PYEOF'
+          from pathlib import Path
+          import sys
+
+          tm, rej = Path(sys.argv[1]), Path(sys.argv[2])
+          src = tm.read_text()
+          anchor = "\t\tdev = inode->i_sb->s_dev;\n\t\tino = inode->i_ino;\n\t\tpgoff = ((loff_t)vma->vm_pgoff) << PAGE_SHIFT;\n"
+          if 'vfs_map_meta_override' not in src:
+              if not rej.exists():
+                  print('FATAL: task_mmu hunk neither landed nor produced a reject')
+                  sys.exit(1)
+              added = [l[1:] for l in rej.read_text().splitlines(keepends=True)
+                       if l.startswith('+') and not l.startswith('+++')]
+              if len(added) != 5:
+                  print('FATAL: expected 5 added lines in the reject, got %d: %r' % (len(added), added))
+                  sys.exit(1)
+              count = src.count(anchor)
+              if count != 1:
+                  print('FATAL: show_map_vma dev/ino/pgoff anchor found %d times, expected exactly 1' % count)
+                  sys.exit(1)
+              pos = src.index(anchor) + len(anchor)
+              src = src[:pos] + ''.join(added) + src[pos:]
+              tm.write_text(src)
+              rej.unlink()
+              print('task_mmu: vfs_map_meta_override inserted from the reject at the patch anchor, ahead of the SUSFS sus_kstat block')
+          else:
+              print('task_mmu: integration hunk already landed; no manual insert needed')
+              if rej.exists():
+                  rej.unlink()
+          src = tm.read_text()
+          a = src.find(anchor)
+          b = src.find('vfs_map_meta_override(inode, &dev, &ino)')
+          if a < 0 or b < 0 or not (a < b < a + 400):
+              print('FATAL: vfs_map_meta_override call not found within 400 bytes after the dev/ino/pgoff anchor (a=%d b=%d)' % (a, b))
+              sys.exit(1)
+          if 'show_map_vma' not in src:
+              print('FATAL: show_map_vma missing from fs/proc/task_mmu.c')
+              sys.exit(1)
+          print('task_mmu: structural check OK -- override call sits inside show_map_vma at the patch anchor')
+          PYEOF
+          # 2/2 Size-hook variant for 4.9-5.4: FIONREAD in file_ioctl(), FIOQSIZE,
+          # and the SEEK_END flock case in fs/locks.c (identical in every tree).
+          set +e
+          (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$SUITE_DIR/hookless/patches/nomount_fionread_file_ioctl.patch") > "$RUNNER_TEMP/prism-fionread.log" 2>&1
+          fio_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/prism-fionread.log"
+          if (( fio_rc != 0 )); then
+            echo "::error title=OSS CxF4 NoMount::fionread_file_ioctl patch failed with exit $fio_rc (4.19 must take the file_ioctl variant at fuzz=0)"
+            exit 1
+          fi
+          leftover_rej="$(find "$OSS_ROOT" -name '*.rej' | sort)"
+          if [[ -n "$leftover_rej" ]]; then
+            echo "::error title=OSS CxF4 NoMount::rejected hunks remain after both patches: $leftover_rej"
+            exit 1
+          fi
+          # Engine sources land as fs/nomount.c + fs/nomount.h, one object via
+          # the fs/Makefile line the integration patch added.
+          cp -f "$SUITE_DIR/hookless/src/nomount.c" "$SUITE_DIR/hookless/src/nomount.h" "$OSS_ROOT/fs/"
+          test -f "$OSS_ROOT/fs/nomount.c"
+          test -f "$OSS_ROOT/fs/nomount.h"
+          grep -qF 'fs_initcall(nomount_init)' "$OSS_ROOT/fs/nomount.c"
+          [[ "$(grep -cF 'config NOMOUNT' "$OSS_ROOT/fs/Kconfig")" == "1" ]]
+          grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount.o' "$OSS_ROOT/fs/Makefile"
+          [[ "$(grep -cF 'vfs_map_meta_override(inode, &dev, &ino)' "$OSS_ROOT/fs/proc/task_mmu.c")" == "1" ]]
+          grep -qF 'nm_inode_hidden_from_caller(inode)' "$OSS_ROOT/fs/xattr.c"
+          [[ "$(grep -cF 'nm_fionread_isize(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
+          [[ "$(grep -cF 'nm_fioqsize_bytes(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
+          [[ "$(grep -cF 'nm_lock_eof(filp)' "$OSS_ROOT/fs/locks.c")" == "1" ]]
+          test ! -e "$OSS_ROOT/fs/nomount"
+          if grep -qF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig"; then
+            echo "::error title=OSS CxF4 NoMount::maxsteeel Kconfig source line present; only one engine may ship"
+            exit 1
+          fi
+          find "$OSS_ROOT" -name '*.rej' -delete
+          find "$OSS_ROOT" -name '*.orig' -delete
+          leftover="$(find "$OSS_ROOT" -name '*.rej' -o -name '*.orig' | head -1)"
+          if [[ -n "$leftover" ]]; then
+            echo "::error title=OSS CxF4 NoMount::patch leftovers remain: $leftover"
+            exit 1
+          fi
           {
             echo
             echo '## NoMount kernel engine (built-in)'
             echo
-            echo "- Source: github.com/maxsteeel/nomount @ $pin_sha (master, post-v2.4.0; chosen over tag v2.4.0 for extra old-kernel compat: iterate_shared detection, <4.13 file_write_and_wait_range, overlay backing-open fixes)"
-            echo '- Integration: Method 3 from kernel/README.md -- kernel/src/* copied to fs/nomount/, fs/Makefile += obj-$(CONFIG_NOMOUNT) += nomount/, fs/Kconfig sources fs/nomount/Kconfig before the final endmenu (same insertion upstream setup.sh performs)'
-            echo '- Kconfig: config NOMOUNT (tristate, select KEYS -- CONFIG_KEYS=y already in a05m_defconfig); CONFIG_NOMOUNT=y forced at configure time (built-in, not =m: loadable modules are not proven on this tree)'
-            echo '- Scope: single metamodule engine; no Magic Mount / ZeroMount sources exist in this Image; NoMount does not replace SUSFS v2.4.0 (both present)'
-            echo '- Note: NoMount-Suite "Prism" (Bouteillepleine) is a DIFFERENT engine with its own hookless/LKM sources -- not installed here'
+            echo "- Engine: NoMount-Suite \"Prism\" (github.com/Bouteillepleine/NoMount-Suite @ $pin_sha, hookless/ path) -- replaces maxsteeel/nomount entirely; exactly one metamodule engine ships"
+            echo '- Integration: hookless/patches/nomount_kernel_integration.patch at --fuzz=0 (fs/Kconfig config NOMOUNT, fs/Makefile nomount.o, show_map_vma dev/ino override, vfs_getxattr guard) + nomount_fionread_file_ioctl.patch (the 4.9-5.4 variant: file_ioctl FIONREAD, FIOQSIZE, flock SEEK_END) + hookless/src/nomount.c and nomount.h copied to fs/'
+            echo '- SUSFS-first re-anchor: the delta sus_kstat block sits between the pgoff line and the anchor brace in show_map_vma(), so the task_mmu hunk was placed by hand from its own reject at the same anchor, ahead of the SUSFS block -- SUSFS v2.4.0 behavior is unchanged'
+            echo '- Scope: path redirection + maps dev/ino rewrite + xattr guard + size honesty (hookless-only build); the ghost/pathhide cloaks live in the NMS kernel forks and the LKM, not here, so nomount check will list them as missing -- expected for this build, not a fault'
+            echo '- CONFIG_NOMOUNT=y forced at configure time (bool, built-in; no GKI prebuilt LKM is used or claimed); NoMount does not replace SUSFS v2.4.0 (both present)'
           } >> "$report"
-          echo "NoMount integrated at $pin_sha"
+          echo "NoMount-Suite Prism integrated at $pin_sha"
 
       - name: Configure and build OSS Image
         shell: bash
@@ -3796,8 +3885,8 @@ jobs:
             artifact_name='samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
             zip_name='kernel-samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
           elif [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-            artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-builtin'
-            zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-builtin'
+            artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-suite-prism'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-suite-prism'
           elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
@@ -3855,8 +3944,8 @@ jobs:
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
             fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-              echo 'NoMount: CONFIG_NOMOUNT=y built-in (engine source: github.com/maxsteeel/nomount @ cd1cc931bafe07aafa42a5836fcaef0175a9d05a -- master, post-v2.4.0, chosen over tag v2.4.0 for extra old-kernel compat); no GKI prebuilt LKM is used or claimed'
-              echo 'NoMount userspace: after flashing this kernel, flash the matching NoMount module zip (github.com/maxsteeel/nomount release v2.4.0 -> NoMount-v2.4.0-release-875.zip) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / NoMount-Suite) -- only one metamodule engine may run; NoMount-Suite "Prism" is a different engine (own hookless/LKM sources) and its zip must not be paired with this built-in; NoMount does not replace SUSFS (both present)'
+              echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 74d6c202280ac49a717553ef31c750741f21a1f5, hookless/ in-tree path); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
+              echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module from the NoMount-Suite release (NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
