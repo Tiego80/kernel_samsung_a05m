@@ -43,13 +43,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_nomount:
+        description: "KSUN production path (legacy + SUSFS v2.4.0 + hide-v8 + OSS/CXF4/G85) PLUS the NoMount kernel engine built-in (CONFIG_NOMOUNT=y, maxsteeel/nomount); single metamodule engine, no Magic Mount/ZeroMount"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -528,7 +533,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -900,7 +905,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1255,7 +1260,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1352,6 +1357,7 @@ jobs:
           OSS_NOVA_INPUT: ${{ inputs.oss_cxf4_nova }}
           OSS_FINASU_INPUT: ${{ inputs.oss_cxf4_finasu }}
           OSS_VANILLA_INPUT: ${{ inputs.oss_cxf4_vanilla }}
+          OSS_NOMOUNT_INPUT: ${{ inputs.oss_cxf4_nomount }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1359,6 +1365,7 @@ jobs:
           echo "OSS_NOVA=$OSS_NOVA_INPUT" >> "$GITHUB_ENV"
           echo "OSS_FINASU=$OSS_FINASU_INPUT" >> "$GITHUB_ENV"
           echo "OSS_VANILLA=$OSS_VANILLA_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_NOMOUNT=$OSS_NOMOUNT_INPUT" >> "$GITHUB_ENV"
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1367,7 +1374,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1384,6 +1391,10 @@ jobs:
             echo "::error title=OSS CxF4 build::$message"
             exit 1
           }
+
+          if [ "$OSS_NOMOUNT_INPUT" = "true" ] && { [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; }; then
+            fail_oss 'oss_cxf4_nomount combines only with the KSUN production path (never with bakasu/nova/finasu/vanilla).'
+          fi
 
           echo '=== Freeing runner disk space ==='
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/hostedtoolcache/CodeQL 2>/dev/null || true
@@ -2971,6 +2982,67 @@ jobs:
             echo '- SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU ships its own SELinux layer upstream, kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
           } >> "$report"
 
+      - name: Integrate NoMount kernel engine (built-in)
+        shell: bash
+        if: env.OSS_NOMOUNT == 'true'
+        run: |
+          set -Eeuo pipefail
+          report="$GITHUB_WORKSPACE/oss-report.md"
+          export NOMOUNT_DIR="$RUNNER_TEMP/nomount"
+          echo "NOMOUNT_DIR=$NOMOUNT_DIR" >> "$GITHUB_ENV"
+          git clone --filter=blob:none https://github.com/maxsteeel/nomount "$NOMOUNT_DIR"
+          git -C "$NOMOUNT_DIR" checkout --detach cd1cc931bafe07aafa42a5836fcaef0175a9d05a
+          pin_sha="$(git -C "$NOMOUNT_DIR" rev-parse HEAD)"
+          expect_sha="cd1cc931bafe07aafa42a5836fcaef0175a9d05a"
+          if [[ "$pin_sha" != "$expect_sha" ]]; then
+            echo "::error title=OSS CxF4 NoMount::NoMount pin mismatch: got $pin_sha want $expect_sha"
+            exit 1
+          fi
+          for f in Kconfig Makefile nomount.c nomount.h; do
+            if [[ ! -f "$NOMOUNT_DIR/kernel/src/$f" ]]; then
+              echo "::error title=OSS CxF4 NoMount::kernel/src/$f missing from NoMount checkout"
+              exit 1
+            fi
+          done
+          # Method 3 built-in integration from kernel/README.md (copy, not the
+          # upstream setup.sh symlink, so the tree stays self-contained).
+          mkdir -p "$OSS_ROOT/fs/nomount"
+          cp -f "$NOMOUNT_DIR/kernel/src/"* "$OSS_ROOT/fs/nomount/"
+          if ! grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount/' "$OSS_ROOT/fs/Makefile"; then
+            printf '\nobj-$(CONFIG_NOMOUNT) += nomount/\n' >> "$OSS_ROOT/fs/Makefile"
+          fi
+          if ! grep -qF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig"; then
+            awk '
+              /^endmenu/ { last_match = NR }
+              { lines[NR] = $0 }
+              END {
+                if (last_match == 0) { print "source \"fs/nomount/Kconfig\""; }
+                for (i = 1; i <= NR; i++) {
+                  if (i == last_match) print "source \"fs/nomount/Kconfig\""
+                  print lines[i]
+                }
+              }
+            ' "$OSS_ROOT/fs/Kconfig" > "$OSS_ROOT/fs/Kconfig.tmp" && mv "$OSS_ROOT/fs/Kconfig.tmp" "$OSS_ROOT/fs/Kconfig"
+          fi
+          # Asserts: sources present and wired exactly once each.
+          test -f "$OSS_ROOT/fs/nomount/nomount.c"
+          test -f "$OSS_ROOT/fs/nomount/nomount.h"
+          grep -qF 'config NOMOUNT' "$OSS_ROOT/fs/nomount/Kconfig"
+          [[ "$(grep -cF 'source "fs/nomount/Kconfig"' "$OSS_ROOT/fs/Kconfig")" == "1" ]]
+          [[ "$(grep -cF 'obj-$(CONFIG_NOMOUNT) += nomount/' "$OSS_ROOT/fs/Makefile")" == "1" ]]
+          grep -qF 'select KEYS' "$OSS_ROOT/fs/nomount/Kconfig"
+          {
+            echo
+            echo '## NoMount kernel engine (built-in)'
+            echo
+            echo "- Source: github.com/maxsteeel/nomount @ $pin_sha (master, post-v2.4.0; chosen over tag v2.4.0 for extra old-kernel compat: iterate_shared detection, <4.13 file_write_and_wait_range, overlay backing-open fixes)"
+            echo '- Integration: Method 3 from kernel/README.md -- kernel/src/* copied to fs/nomount/, fs/Makefile += obj-$(CONFIG_NOMOUNT) += nomount/, fs/Kconfig sources fs/nomount/Kconfig before the final endmenu (same insertion upstream setup.sh performs)'
+            echo '- Kconfig: config NOMOUNT (tristate, select KEYS -- CONFIG_KEYS=y already in a05m_defconfig); CONFIG_NOMOUNT=y forced at configure time (built-in, not =m: loadable modules are not proven on this tree)'
+            echo '- Scope: single metamodule engine; no Magic Mount / ZeroMount sources exist in this Image; NoMount does not replace SUSFS v2.4.0 (both present)'
+            echo '- Note: NoMount-Suite "Prism" (Bouteillepleine) is a DIFFERENT engine with its own hookless/LKM sources -- not installed here'
+          } >> "$report"
+          echo "NoMount integrated at $pin_sha"
+
       - name: Configure and build OSS Image
         shell: bash
         run: |
@@ -3251,6 +3323,10 @@ jobs:
               --enable KRETPROBES \
               --enable KSU_DYNAMIC_MANAGER 2>&1 | tee -a "$OUT/configure.log"
           fi
+          if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+            ./scripts/config --file "$OUT/.config" \
+              --enable NOMOUNT 2>&1 | tee -a "$OUT/configure.log"
+          fi
           make O="$OUT" olddefconfig >> "$OUT/configure.log" 2>&1
 
           declare -A kcfg_known_cache=()
@@ -3326,6 +3402,9 @@ jobs:
             require_config '# CONFIG_KSU_HOOK_TRACEPOINT is not set'
             require_config 'CONFIG_KSU_DYNAMIC_MANAGER=y'
           fi
+          if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+            require_config 'CONFIG_NOMOUNT=y'
+          fi
           require_config 'CONFIG_DEBUG_KERNEL=y'
           require_config 'CONFIG_KALLSYMS=y'
           require_config 'CONFIG_KALLSYMS_ALL=y'
@@ -3386,7 +3465,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
+          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_NOMOUNT=|# CONFIG_NOMOUNT|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
@@ -3634,6 +3713,17 @@ jobs:
               echo '- All required KSUN/SUSFS/hide-v8 symbols linked; no unresolved root symbols.'
             fi
           } >> "$report"
+          if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+            if ! grep -qx 'CONFIG_NOMOUNT=y' "$OUT/.config"; then
+              fail_oss 'CONFIG_NOMOUNT=y missing from .config (NoMount built-in).'
+            fi
+            if ! grep -Eq '[[:space:]]nomount_init$' "$OUT/vmlinux.symbols"; then
+              fail_oss 'nomount_init not linked into vmlinux (NoMount built-in missing).'
+            fi
+            {
+              echo '- NoMount gate passed: CONFIG_NOMOUNT=y; nomount_init linked into vmlinux; single metamodule engine (no Magic Mount/ZeroMount sources in tree); SUSFS v2.4.0 + hide-v8 gates above still apply.'
+            } >> "$report"
+          fi
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             {
@@ -3705,6 +3795,9 @@ jobs:
           elif [ "${OSS_VANILLA:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
             zip_name='kernel-samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
+          elif [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-builtin'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-builtin'
           elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
@@ -3760,6 +3853,10 @@ jobs:
               echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
+            fi
+            if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+              echo 'NoMount: CONFIG_NOMOUNT=y built-in (engine source: github.com/maxsteeel/nomount @ cd1cc931bafe07aafa42a5836fcaef0175a9d05a -- master, post-v2.4.0, chosen over tag v2.4.0 for extra old-kernel compat); no GKI prebuilt LKM is used or claimed'
+              echo 'NoMount userspace: after flashing this kernel, flash the matching NoMount module zip (github.com/maxsteeel/nomount release v2.4.0 -> NoMount-v2.4.0-release-875.zip) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / NoMount-Suite) -- only one metamodule engine may run; NoMount-Suite "Prism" is a different engine (own hookless/LKM sources) and its zip must not be paired with this built-in; NoMount does not replace SUSFS (both present)'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
