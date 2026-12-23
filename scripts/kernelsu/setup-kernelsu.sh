@@ -3,28 +3,51 @@ set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 KSUN_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
-# This is the tip of upstream refs/heads/legacy as audited on 2026-12-12.
-# Keep a commit pin for reproducible builds; v3.4.0-legacy is its nearest tag.
-KSUN_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
-KSUN_TAG="v3.4.0-legacy"
-KSUN_VERSION="33327" # Kbuild: 30000 + 3038 commits + legacy offset 289
 KSUN_DIR="${KSUN_DIR:-${RUNNER_TEMP:-$ROOT}/ksu_next}"
 PATCH_DIR="$ROOT/scripts/kernelsu"
-MANUAL_PATCH="$PATCH_DIR/0001-manual-sucompat-retry-uapi5.patch"
-SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration.patch"
-SELINUX_HIDE_PATCH="$PATCH_DIR/0003-selinux-hide-status-parity.patch"
+
+# Pin selection. Default mode "5" is the known-good production identity
+# (legacy tip e5f5ec99 audited 2026-12-12, forced UAPI 5 for the released
+# v3.4.2/33355 manager). Mode "7" is the explicit UAPI 7 rebuild: the tip of
+# upstream refs/heads/legacy after the UAPI 7 merge, whose patches are
+# re-anchored copies (the UAPI downgrade hunk is dropped so the kernel keeps
+# reporting 7, and the susfs_init anchor moved around the new symbol-resolver
+# and module-blacklist calls). v3.4.0-legacy is the nearest tag in both modes.
+KSUN_UAPI_MODE="${KSUN_UAPI_MODE:-5}"
+if [[ "$KSUN_UAPI_MODE" == "7" ]]; then
+  KSUN_COMMIT="aff55cb161b41be6668079b32db9b8609c7640fa"
+  KSUN_TAG="v3.4.0-legacy"
+  KSUN_VERSION="33337" # Kbuild: 30000 + 3048 commits + legacy offset 289
+  KSUN_GIT_COUNT_EXPECT="3048"
+  KSUN_UAPI_EXPECT="7"
+  MANUAL_PATCH="$PATCH_DIR/0001-manual-sucompat-retry-uapi7.patch"
+  SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration-uapi7.patch"
+  SELINUX_HIDE_PATCH="$PATCH_DIR/0003-selinux-hide-status-parity.patch"
+  MANUAL_PATCH_SHA="87287066f550ce4ea1b3efd7470fedc908a8aef7543cab4ff644157c9ba0e4e4"
+  SUSFS_PATCH_SHA="1b5d2e9155f0a60a7169603268ad0ad790f5a83586033baa74fac8d4f4e8f938"
+  SELINUX_HIDE_PATCH_SHA="aa1429afecfe84bd1009caf1490eef0103bb209695a7098fbf529abea7f6b2db"
+else
+  KSUN_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
+  KSUN_TAG="v3.4.0-legacy"
+  KSUN_VERSION="33327" # Kbuild: 30000 + 3038 commits + legacy offset 289
+  KSUN_GIT_COUNT_EXPECT="3038"
+  KSUN_UAPI_EXPECT="5"
+  MANUAL_PATCH="$PATCH_DIR/0001-manual-sucompat-retry-uapi5.patch"
+  SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration.patch"
+  SELINUX_HIDE_PATCH="$PATCH_DIR/0003-selinux-hide-status-parity.patch"
+  MANUAL_PATCH_SHA="9d19de505e3c09a8ae34dd5fd8e0741ed3ba95f9a7da0e653a7357f805375c82"
+  SUSFS_PATCH_SHA="98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31"
+  SELINUX_HIDE_PATCH_SHA="aa1429afecfe84bd1009caf1490eef0103bb209695a7098fbf529abea7f6b2db"
+fi
 
 if [[ ! -f "$MANUAL_PATCH" || ! -f "$SUSFS_PATCH" || ! -f "$SELINUX_HIDE_PATCH" ]]; then
   echo "Pinned KernelSU-Next integration patches are missing from $PATCH_DIR" >&2
   exit 1
 fi
-if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != \
-      9d19de505e3c09a8ae34dd5fd8e0741ed3ba95f9a7da0e653a7357f805375c82 || \
-      "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != \
-      98243cde8b6ad27e4891de42449640147717263dae1cc9a548c3e7c01d4cca31 || \
-      "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != \
-      aa1429afecfe84bd1009caf1490eef0103bb209695a7098fbf529abea7f6b2db ]]; then
-  echo "KernelSU-Next integration patch checksum mismatch" >&2
+if [[ "$(sha256sum "$MANUAL_PATCH" | awk '{print $1}')" != "$MANUAL_PATCH_SHA" || \
+      "$(sha256sum "$SUSFS_PATCH" | awk '{print $1}')" != "$SUSFS_PATCH_SHA" || \
+      "$(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')" != "$SELINUX_HIDE_PATCH_SHA" ]]; then
+  echo "KernelSU-Next integration patch checksum mismatch (mode $KSUN_UAPI_MODE)" >&2
   exit 1
 fi
 
@@ -87,7 +110,7 @@ if [[ -n "$(git -C "$KSUN_DIR" ls-files --others --exclude-standard)" ]]; then
   exit 1
 fi
 
-echo 'Applying KernelSU-Next manual-hook and UAPI v5 patch'
+echo "Applying KernelSU-Next manual-hook patch (mode $KSUN_UAPI_MODE)"
 git -C "$KSUN_DIR" apply --check "$MANUAL_PATCH"
 git -C "$KSUN_DIR" apply "$MANUAL_PATCH"
 echo 'Applying SUSFS v2.4.0 integration patch'
@@ -107,14 +130,14 @@ for source_file in Kconfig Kbuild core/init.c feature/sucompat.c hook/setuid_hoo
     exit 1
   fi
 done
-if ! grep -Fq '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"; then
-  echo "KSUN UAPI must be pinned at version 5 for the selected legacy manager API" >&2
+if ! grep -Fq "#define KERNEL_SU_UAPI_VERSION $KSUN_UAPI_EXPECT" "$KSUN_DIR/uapi/supercall.h"; then
+  echo "KSUN UAPI must report version $KSUN_UAPI_EXPECT for mode $KSUN_UAPI_MODE (manager pairing)" >&2
   exit 1
 fi
 KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
 KSUN_REPORTED_VERSION="$((30000 + KSUN_GIT_COUNT + 289))"
-if [[ "$KSUN_GIT_COUNT" != "3038" || "$KSUN_REPORTED_VERSION" != "$KSUN_VERSION" ]]; then
-  echo "Unexpected KSUN version metadata: commits=$KSUN_GIT_COUNT version=$KSUN_REPORTED_VERSION" >&2
+if [[ "$KSUN_GIT_COUNT" != "$KSUN_GIT_COUNT_EXPECT" || "$KSUN_REPORTED_VERSION" != "$KSUN_VERSION" ]]; then
+  echo "Unexpected KSUN version metadata: commits=$KSUN_GIT_COUNT version=$KSUN_REPORTED_VERSION (expected $KSUN_GIT_COUNT_EXPECT/$KSUN_VERSION)" >&2
   exit 1
 fi
 SELINUX_HIDE_SOURCE="$KSUN_KERNEL/feature/selinux_hide.c"
@@ -248,7 +271,11 @@ fi
 
 echo "KernelSU-Next source pin: $KSUN_COMMIT (legacy tip; nearest tag $KSUN_TAG)"
 echo "KernelSU-Next reported version: $KSUN_VERSION (commit count $KSUN_GIT_COUNT)"
-echo 'KernelSU-Next manager recommendation: v3.4.2, versionCode 33355, UAPI v5'
+if [[ "$KSUN_UAPI_MODE" == "7" ]]; then
+  echo 'KernelSU-Next manager recommendation: KernelSU_Next built from dev@32cfed953ae8f23ad826f365c36edb3fd56417f0, versionName v3.4.2-413-g32cfed95, versionCode 33768, UAPI 7 (Build Manager CI artifact "manager", run 51335503222); NOT v3.4.2/33355 (UAPI 5: ksud enforces exact equality)'
+else
+  echo 'KernelSU-Next manager recommendation: v3.4.2, versionCode 33355, UAPI v5'
+fi
 echo "KernelSU-Next patch 1 SHA-256: $(sha256sum "$MANUAL_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 2 SHA-256: $(sha256sum "$SUSFS_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 3 SHA-256: $(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')"

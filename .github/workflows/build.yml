@@ -48,13 +48,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_ksun_uapi7:
+        description: "Explicit rebuild: bump KernelSU-Next to legacy tip aff55cb1 with UAPI 7 (re-anchored patches, reported version 33337; manager must be the UAPI 7 dev build 33768, NOT v3.4.2/33355); KSUN production path only (wifi_bt/nomount may combine, never bakasu/nova/finasu/vanilla)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -533,7 +538,7 @@ jobs:
           retention-days: 14
 
   build_official:
-    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
+    if: ${{ inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 }}
     name: Linux 4.19.325 · official KernelSU v3.3.2 + SUSFS v2.4.0 experimental
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -905,7 +910,7 @@ jobs:
           retention-days: 14
 
   build_vanilla:
-    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount }}
+    if: ${{ inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 }}
     name: Linux 4.19.325 · VANILLA no-KSU/no-SUSFS camera A/B test
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1260,7 +1265,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1358,6 +1363,7 @@ jobs:
           OSS_FINASU_INPUT: ${{ inputs.oss_cxf4_finasu }}
           OSS_VANILLA_INPUT: ${{ inputs.oss_cxf4_vanilla }}
           OSS_NOMOUNT_INPUT: ${{ inputs.oss_cxf4_nomount }}
+          OSS_KSUN_UAPI7_INPUT: ${{ inputs.oss_cxf4_ksun_uapi7 }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1366,6 +1372,7 @@ jobs:
           echo "OSS_FINASU=$OSS_FINASU_INPUT" >> "$GITHUB_ENV"
           echo "OSS_VANILLA=$OSS_VANILLA_INPUT" >> "$GITHUB_ENV"
           echo "OSS_NOMOUNT=$OSS_NOMOUNT_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_KSUN_UAPI7=$OSS_KSUN_UAPI7_INPUT" >> "$GITHUB_ENV"
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1374,7 +1381,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1394,6 +1401,9 @@ jobs:
 
           if [ "$OSS_NOMOUNT_INPUT" = "true" ] && { [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; }; then
             fail_oss 'oss_cxf4_nomount combines only with the KSUN production path (never with bakasu/nova/finasu/vanilla).'
+          fi
+          if [ "$OSS_KSUN_UAPI7_INPUT" = "true" ] && { [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; }; then
+            fail_oss 'oss_cxf4_ksun_uapi7 combines only with the KSUN production path (never with bakasu/nova/finasu/vanilla).'
           fi
 
           echo '=== Freeing runner disk space ==='
@@ -1848,6 +1858,20 @@ jobs:
           mkdir -p out
           export KSUN_DIR="$RUNNER_TEMP/ksu_next"
           echo "KSUN_DIR=$KSUN_DIR" >> "$GITHUB_ENV"
+          # scripts/kernelsu reaches OSS_ROOT through kernel-delta.patch; overlay
+          # the checkout's current copy so pin/patch edits (UAPI7 mode) take
+          # effect without regenerating the delta.
+          mkdir -p "$OSS_ROOT/scripts/kernelsu"
+          cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/setup-kernelsu.sh" "$OSS_ROOT/scripts/kernelsu/"
+          cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/"*.patch "$OSS_ROOT/scripts/kernelsu/"
+          if [[ ! -f "$OSS_ROOT/scripts/kernelsu/0001-manual-sucompat-retry-uapi7.patch" ]] || ! grep -q 'KSUN_UAPI_MODE' "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"; then
+            echo "::error title=OSS CxF4 setup::scripts/kernelsu overlay from the checkout failed"
+            exit 1
+          fi
+          if [ "${OSS_KSUN_UAPI7:-false}" = "true" ]; then
+            export KSUN_UAPI_MODE=7
+            echo 'KernelSU-Next mode: UAPI7 (legacy tip aff55cb1, reported version 33337, re-anchored patches)'
+          fi
           set +e
           bash "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" 2>&1 | tee out/ksun-setup.log
           setup_status=${PIPESTATUS[0]}
@@ -1864,6 +1888,18 @@ jobs:
             cp out/ksun-setup.log out/failure-summary.txt
             echo "::error title=OSS CxF4 setup::setup-kernelsu.sh exited with status $setup_status"
             exit "$setup_status"
+          fi
+          if [ "${OSS_KSUN_UAPI7:-false}" = "true" ]; then
+            {
+              echo
+              echo '## KernelSU-Next UAPI7 pin (explicit rebuild)'
+              echo
+              echo '- Pin: aff55cb161b41be6668079b32db9b8609c7640fa = tip of refs/heads/legacy; no official tag exists after the UAPI7 merge (nearest tag v3.4.0-legacy); reported version 33337 (30000 + 3048 commits + 289 legacy Kbuild offset); uapi/supercall.h reports KERNEL_SU_UAPI_VERSION 7'
+              echo '- Patches: mode-7 re-anchored variants -- 0001 keeps the kernel UAPI7 define (the UAPI5 downgrade hunk is dropped) with the manual sucompat hooks; 0002 re-anchors susfs_init() around the new symbol-resolver/module-blacklist calls at fuzz=0; 0003 selinux-hide applies unchanged and clean'
+              echo '- Manager pairing: KernelSU_Next built from dev@32cfed953ae8f23ad826f365c36edb3fd56417f0, versionName v3.4.2-413-g32cfed95, versionCode 33768, UAPI 7 -- Build Manager CI artifact "manager": https://github.com/KernelSU-Next/KernelSU-Next/actions/runs/51335503222 (KernelSU_Next_v3.4.2-413-g32cfed95_33768-release.apk; manager-spoofed carries identical versions)'
+              echo '- NOT KernelSU_Next_v3.4.2_33355-release.apk: that userspace is UAPI 5 and both ksud (ensure_uapi_version_matched) and the manager isManager gate require exact equality, so it would bail with "UAPI version mismatch: kernel=7, ksud=5"'
+              echo '- Unchanged: SUSFS v2.4.0 NON-GKI, SELinux-hide v8 timing-parity, NoMount Prism hookless built-in, manual hooks, KPROBES off, clang r383902, OSS+CXF4+G85 connectivity'
+            } >> "$report"
           fi
 
       - name: Integrate pinned BakaSU (non-GKI) and SUSFS kernel side
@@ -3277,12 +3313,21 @@ jobs:
             echo 'Vanilla tree verified: no root driver, no SUSFS, no KSU Kconfig'
           else
           echo '=== KernelSU-Next source pin ==='
-          test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
-          test "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" = 'v3.4.0-legacy'
-          KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
-          test "$KSUN_GIT_COUNT" = '3038'
-          test "$((30000 + KSUN_GIT_COUNT + 289))" = '33327'
-          grep -qx '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"
+          if [ "${OSS_KSUN_UAPI7:-false}" = "true" ]; then
+            test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'aff55cb161b41be6668079b32db9b8609c7640fa'
+            test "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" = 'v3.4.0-legacy'
+            KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
+            test "$KSUN_GIT_COUNT" = '3048'
+            test "$((30000 + KSUN_GIT_COUNT + 289))" = '33337'
+            grep -qx '#define KERNEL_SU_UAPI_VERSION 7' "$KSUN_DIR/uapi/supercall.h"
+          else
+            test "$(git -C "$KSUN_DIR" rev-parse HEAD)" = 'e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a'
+            test "$(git -C "$KSUN_DIR" describe --tags --abbrev=0)" = 'v3.4.0-legacy'
+            KSUN_GIT_COUNT="$(git -C "$KSUN_DIR" rev-list --count HEAD)"
+            test "$KSUN_GIT_COUNT" = '3038'
+            test "$((30000 + KSUN_GIT_COUNT + 289))" = '33327'
+            grep -qx '#define KERNEL_SU_UAPI_VERSION 5' "$KSUN_DIR/uapi/supercall.h"
+          fi
           grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'if (!rs->enforcing && !ksu_late_loaded)' "$KSUN_DIR/kernel/feature/selinux_hide.c"
           grep -Fq 'memcpy(fs, rs, sizeof(*fs))' "$KSUN_DIR/kernel/feature/selinux_hide.c"
@@ -3884,9 +3929,15 @@ jobs:
           elif [ "${OSS_VANILLA:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
             zip_name='kernel-samsung-a05m-OSS-CXF4-VANILLA-kallsyms-all'
+          elif [ "${OSS_KSUN_UAPI7:-false}" = "true" ] && [ "${OSS_NOMOUNT:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-ksun-uapi7-susfs-v8-nomount-suite-prism'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-uapi7-susfs-v8-nomount-suite-prism'
           elif [ "${OSS_NOMOUNT:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-suite-prism'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-nomount-suite-prism'
+          elif [ "${OSS_KSUN_UAPI7:-false}" = "true" ]; then
+            artifact_name='samsung-a05m-OSS-CXF4-ksun-uapi7-susfs-v8-wifi-bt-fix'
+            zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-uapi7-susfs-v8-wifi-bt-fix'
           elif [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
@@ -3939,7 +3990,12 @@ jobs:
               echo 'SELinux-hide: NOT applied (no hide series of any kind)'
               echo 'Connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
             else
-              echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
+              if [ "${OSS_KSUN_UAPI7:-false}" = "true" ]; then
+                echo 'KernelSU-Next: legacy pin aff55cb161b41be6668079b32db9b8609c7640fa (refs/heads/legacy tip; no official tag after the UAPI7 merge, nearest v3.4.0-legacy), reported version 33337 (30000 + 3048 commits + 289), UAPI 7'
+                echo 'Recommended manager: KernelSU_Next dev@32cfed953ae8f23ad826f365c36edb3fd56417f0, versionName v3.4.2-413-g32cfed95, versionCode 33768, UAPI 7 (Build Manager CI artifact "manager": https://github.com/KernelSU-Next/KernelSU-Next/actions/runs/51335503222, file KernelSU_Next_v3.4.2-413-g32cfed95_33768-release.apk; manager-spoofed identical versions); NOT v3.4.2/33355 -- that userspace is UAPI 5 and ksud plus the manager gate require exact equality (kernel=7 vs ksud=5 bails with UAPI version mismatch)'
+              else
+                echo 'KernelSU-Next: legacy pin e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a, tag v3.4.0-legacy, reported version 33327, UAPI v5; recommended manager v3.4.2 versionCode 33355'
+              fi
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
             fi
