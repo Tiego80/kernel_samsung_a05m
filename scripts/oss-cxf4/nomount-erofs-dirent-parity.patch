@@ -1,0 +1,133 @@
+NoMount-Suite Prism (SM-A055F stack): EROFS listing accounting parity (Honeypot C3).
+
+On-device evidence (gapfill Image + NoMount only): Honeypot vfs_ro_dirent /
+ksu_erofs_dirent still flags served EROFS directories (/system_ext/etc class)
+with an EROFS V1 accounting anomaly (erofsAcctHits high; I2=0; step=0 before
+'..') even though the engine's merged erofs listing reproduces the packing
+model. Two minimal, engine-safe changes on 4.19:
+
+1. Stock short-circuit: a caller that would see no engine effect in a
+   hijacked directory (nothing served, shadowed or whiteouted for it) now
+   gets the ORIGINAL fop->iterate directly -- no proxy actor, no tail, no
+   erofs re-numbering -- so directory iteration is byte-identical to stock
+   whenever no intentional hide is active for that caller. A visible child
+   re-enables the engine paths, so NoMount hide/serving behavior is
+   unchanged (upstream d185507d7445ef882b42ab0a32587c5092c587d2 merged/append
+   paths untouched).
+
+2. Reason-tagged model-failure diagnostic: when nm_rlist_build rejects the
+   packing model (offset shape 'o', terminal size 's', byte order 'q'), the
+   warning now names the failing check and the first offending entry
+   (index/roff/len) via the always-on nm_warn channel, so an on-device
+   dmesg identifies the exact image packing quirk for a precise follow-up.
+   Upstream's own debug line was compiled out by default and carried no
+   reason.
+
+Apply directly after the hookless sources are copied into fs/. Verified to
+apply at --fuzz=0 against hookless/src/nomount.c @ d185507d7445ef882b42ab0a32587c5092c587d2.
+--- a/fs/nomount.c
++++ b/fs/nomount.c
+@@ -967,6 +967,33 @@
+     if (pdir) nm_dir_node_put(pdir);
+     return ret;
+ }
++/* A caller that would see no engine effect in this directory gets the stock
++ * listing untouched: the hijacked fop forwards to the original iterate with no
++ * proxy, no tail and no erofs re-numbering, so the dirent stream stays
++ * byte-identical to stock whenever nothing is served, shadowed or whiteouted
++ * for that caller (Honeypot vfs_ro_dirent / ksu_erofs_dirent parity when no
++ * intentional hide is active). A visible child always changes the stream (it
++ * adds a name, hides one, or shadows a stock entry), so it re-enables the
++ * engine paths. */
++static bool nm_dir_stock_for_caller(struct nomount_dir_node *pdir)
++{
++    struct nomount_child_node *child;
++    bool engine = false;
++    int id;
++
++    if (!pdir)
++        return true;
++    rcu_read_lock();
++    idr_for_each_entry(&pdir->children_idr, child, id) {
++        if (nm_child_visible(child)) {
++            engine = true;
++            break;
++        }
++    }
++    rcu_read_unlock();
++    return !engine;
++}
++
+ static int nomount_hijacked_iterate_dir(struct file *file, struct dir_context *ctx)
+ {
+     struct nm_fop *nm_fop;
+@@ -991,6 +1018,12 @@
+                   !READ_ONCE(pdir->has_public))))
+         goto do_real_iterate;
+ 
++    /* Nothing served, shadowed or whiteouted for this caller: hand the stock
++     * iterate straight through (gapfill C3: stock accounting when no hide is
++     * active for the caller). */
++    if (nm_dir_stock_for_caller(pdir))
++        goto do_real_iterate;
++
+     /* erofs: one byte-sorted, erofs-packed listing of the real and the injected entries,
+      * whose terminal is the size getattr reports. Appending the injected names after the
+      * stock tail broke erofs's order, its d_off stride and its terminal (eo-7 a). */
+@@ -2518,27 +2551,49 @@
+                                .full = 0, .used = 0, .slot = 0 };
+         bool own = true, blk = true;
+         unsigned int i;
++        int first_bad = -1;
++        char why = '?';
+ 
+         for (i = 0; i < rl->n && (own || blk); i++) {
+-            own &= nm_epack_step(&pk, rl->ent[i].len) == rl->ent[i].roff;
+-            blk &= pk.full == rl->ent[i].roff;
++            loff_t got = nm_epack_step(&pk, rl->ent[i].len);
++
++            if (own && got != rl->ent[i].roff)
++                own = false;
++            if (blk && pk.full != rl->ent[i].roff)
++                blk = false;
++            if (!own && !blk && first_bad < 0) {
++                first_bad = i;
++                why = 'o';
++            }
+         }
+         rl->ok = own || blk;
+         if (rl->ok && READ_ONCE(nm_erofs_blkpos) != blk)
+             WRITE_ONCE(nm_erofs_blkpos, blk);
+-        if (rl->ok && nm_epack_end(&pk) != i_size_read(file_inode(file)))
++        if (rl->ok && nm_epack_end(&pk) != i_size_read(file_inode(file))) {
+             rl->ok = false;
++            why = 's';
++        }
+         for (i = 1; i < rl->n && rl->ok; i++) {
+             const struct nm_rent *x = &rl->ent[i - 1], *y = &rl->ent[i];
+             struct nm_lent a = { .name = rl->names + x->noff, .len = x->len };
+             struct nm_lent b = { .name = rl->names + y->noff, .len = y->len };
+ 
+-            if (nm_lent_cmp(&a, &b) >= 0)
++            if (nm_lent_cmp(&a, &b) >= 0) {
+                 rl->ok = false;
++                why = 'q';
++            }
++        }
++        if (!rl->ok) {
++            /* Always-on (nm_warn): one line per affected erofs directory, so an
++             * on-device dmesg says exactly which check failed and the first
++             * offending entry -- the evidence a packing-model extension needs.
++             * why: o = offset model, s = terminal size, q = byte order. */
++            nm_warn("erofs listing of ino %lu does not match the packing model: why=%c first_bad=%d/%u roff=%lld len=%u; appending\n",
++                    file_inode(file)->i_ino, why,
++                    first_bad, rl->n,
++                    first_bad >= 0 ? (long long)rl->ent[first_bad].roff : -1LL,
++                    first_bad >= 0 ? rl->ent[first_bad].len : 0U);
+         }
+-        if (!rl->ok)
+-            nm_debug("erofs listing of ino %lu does not match the packing model; appending\n",
+-                     file_inode(file)->i_ino);
+     }
+     if (!rl->ok) {
+         kvfree(rl->ent);

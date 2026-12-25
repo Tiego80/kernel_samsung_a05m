@@ -1,0 +1,139 @@
+SUSFS stealth (SM-A055F stack): /sys/fs/ext4/loop* visibility gate (Honeypot C6).
+
+On-device evidence (gapfill Image + NoMount only): vfs_global_residue still
+reports ~5 unlisted /sys/fs/ext4/loop* nodes to untrusted_app. Traced: the
+NoMount-Suite hookless engine (hookless/src/nomount.c) and its module
+userspace create no loop devices and mount nothing (grep at pin
+d185507d7445ef882b42ab0a32587c5092c587d2: no losetup/loop/ext4 mount paths),
+so the loops come from elsewhere (module host or leftovers) -- but the
+VISIBLE surface is kernel sysfs, so the kernel-side reduction is a
+visibility gate that is correct regardless of the creator:
+
+- fs/susfs.c: susfs_sysfs_ext4_loop_hidden() -- hides the loop<N> children
+  of the "ext4" sysfs class from callers with uid >= 10000; uid < 10000
+  (vold/system/installd/shell/root) always exempt; compiled under
+  CONFIG_KSU_SUSFS so it stays active regardless of the priority filter.
+- fs/kernfs/dir.c: the SUSFS kernfs gate becomes a shared
+  susfs_kernfs_child_hidden() wrapper consulted by both kernfs_iop_lookup
+  (ENOENT on stat/open) and kernfs_fop_readdir (hidden from listings).
+
+Module file serving is unaffected (it reads through the mounted fs, not
+sysfs). Applies on top of kernel-delta.patch's fs/susfs.c + fs/kernfs/dir.c
+sections (gapfill state) at --fuzz=0.
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -2010,6 +2010,46 @@
+ }
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 
++/*
++ * /sys/fs/ext4/loop* visibility gate (stealth C6 residual): sysfs nodes of
++ * ext4 superblocks on loop devices are not part of a stock phone image, and
++ * their listing in /sys/fs/ext4 is a vfs_global_residue oracle (Honeypot
++ * C6: unlisted /sys/fs/ext4/loop* nodes). For callers with uid >= 10000
++ * (apps) the loop* children of /sys/fs/ext4 are hidden from readdir and
++ * lookup (ENOENT on stat/open); uid < 10000 (vold, system, installd, shell,
++ * root) always see them unchanged, so module file serving and system
++ * bookkeeping are unaffected (serving goes through the mounted filesystem,
++ * not through sysfs). Compiled under CONFIG_KSU_SUSFS so it stays active
++ * regardless of the priority filter state.
++ */
++bool susfs_sysfs_ext4_loop_hidden(const char *parent_name, const char *kn_name) {
++	const char *p;
++
++	if (!parent_name || !kn_name)
++		return false;
++
++	/* only the ext4 sysfs class (e.g. /sys/fs/ext4/loop0) */
++	if (strncmp(parent_name, "ext4", 5) != 0)
++		return false;
++
++	if (strncmp(kn_name, "loop", 4) != 0)
++		return false;
++	p = kn_name + 4;
++	/* loop<N> (digits); anything else (e.g. "loop_ctrl") is left alone */
++	if (*p == '\0')
++		return false;
++	for (; *p != '\0'; p++) {
++		if (*p < '0' || *p > '9')
++			return false;
++	}
++
++	/* system callers (uid < 10000) are always exempt */
++	if (current_cred()->uid.val < SUSFS_UID_FILTER_MIN_UID)
++		return false;
++
++	return true;
++}
++
+ /* susfs avc log spoofing */
+ #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+ DEFINE_STATIC_KEY_FALSE(susfs_is_avc_log_spoofing_enabled);
+--- a/fs/kernfs/dir.c
++++ b/fs/kernfs/dir.c
+@@ -1084,6 +1084,35 @@
+ extern bool susfs_cgroup_uid_dir_hidden(const char *parent_name, const char *kn_name);
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 
++#ifdef CONFIG_KSU_SUSFS
++/*
++ * SUSFS stealth sysfs gate (ext4 loop residue): /sys/fs/ext4/loop* children
++ * are hidden from app callers (uid >= 10000); uid < 10000 always exempt.
++ * Implemented in fs/susfs.c.
++ */
++extern bool susfs_sysfs_ext4_loop_hidden(const char *parent_name, const char *kn_name);
++#endif // #ifdef CONFIG_KSU_SUSFS
++
++/*
++ * SUSFS kernfs child-visibility gate: true when the named child of the named
++ * parent must not be visible to the current caller. A stock kernel shows
++ * every kernfs child; the SUSFS stealth gates narrow app-uid visibility only
++ * (Honeypot B13 cgroup residue and C6 ext4 loop residue).
++ */
++static inline bool susfs_kernfs_child_hidden(const char *parent_name,
++					     const char *kn_name)
++{
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++	if (susfs_cgroup_uid_dir_hidden(parent_name, kn_name))
++		return true;
++#endif
++#ifdef CONFIG_KSU_SUSFS
++	if (susfs_sysfs_ext4_loop_hidden(parent_name, kn_name))
++		return true;
++#endif
++	return false;
++}
++
+ static struct dentry *kernfs_iop_lookup(struct inode *dir,
+ 					struct dentry *dentry,
+ 					unsigned int flags)
+@@ -1101,12 +1130,12 @@
+ 
+ 	kn = kernfs_find_ns(parent, dentry->d_name.name, ns);
+ 
+-#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-	if (kn && susfs_cgroup_uid_dir_hidden(parent->name, kn->name)) {
++#ifdef CONFIG_KSU_SUSFS
++	if (kn && susfs_kernfs_child_hidden(parent->name, kn->name)) {
+ 		ret = ERR_PTR(-ENOENT);
+ 		goto out_unlock;
+ 	}
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#endif // #ifdef CONFIG_KSU_SUSFS
+ 
+ 	/* no such entry */
+ 	if (!kn || !kernfs_active(kn)) {
+@@ -1704,10 +1733,10 @@
+ 		int len = strlen(name);
+ 		ino_t ino = pos->id.ino;
+ 
+-#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+-		if (susfs_cgroup_uid_dir_hidden(parent->name, name))
++#ifdef CONFIG_KSU_SUSFS
++		if (susfs_kernfs_child_hidden(parent->name, name))
+ 			continue;
+-#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#endif // #ifdef CONFIG_KSU_SUSFS
+ 
+ 		ctx->pos = pos->hash;
+ 		file->private_data = pos;

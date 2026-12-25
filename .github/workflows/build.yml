@@ -58,13 +58,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_stealth_c3_c6:
+        description: "Stealth C3/C6 rebuild on top of the gapfill path: EROFS listing accounting parity for NoMount-served dirs (stock short-circuit for callers with no engine effect + reason-tagged packing-model diagnostics) and the /sys/fs/ext4/loop* app-uid visibility gate (Honeypot C6). Requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true AND oss_cxf4_stealth_gapfill=true (prior gapfill must remain); never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1270,7 +1275,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1370,6 +1375,7 @@ jobs:
           OSS_NOMOUNT_INPUT: ${{ inputs.oss_cxf4_nomount }}
           OSS_KSUN_UAPI7_INPUT: ${{ inputs.oss_cxf4_ksun_uapi7 }}
           OSS_GAPFILL_INPUT: ${{ inputs.oss_cxf4_stealth_gapfill }}
+          OSS_C3C6_INPUT: ${{ inputs.oss_cxf4_stealth_c3_c6 }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1380,6 +1386,7 @@ jobs:
           echo "OSS_NOMOUNT=$OSS_NOMOUNT_INPUT" >> "$GITHUB_ENV"
           echo "OSS_KSUN_UAPI7=$OSS_KSUN_UAPI7_INPUT" >> "$GITHUB_ENV"
           echo "OSS_GAPFILL=$OSS_GAPFILL_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_C3C6=$OSS_C3C6_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1387,6 +1394,12 @@ jobs:
             fi
             if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
+          if [ "$OSS_C3C6_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 c3c6::oss_cxf4_stealth_c3_c6 requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true and oss_cxf4_stealth_gapfill=true (prior gapfill must remain)"
               exit 1
             fi
           fi
@@ -1398,7 +1411,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -3165,12 +3178,53 @@ jobs:
           cp -f "$SUITE_DIR/hookless/src/nomount.c" "$SUITE_DIR/hookless/src/nomount.h" "$OSS_ROOT/fs/"
           test -f "$OSS_ROOT/fs/nomount.c"
           test -f "$OSS_ROOT/fs/nomount.h"
+          if [ "${OSS_C3C6:-false}" = "true" ]; then
+            # C3 (stealth): EROFS listing accounting parity on the engine copy --
+            # stock short-circuit for callers with no engine effect in the dir
+            # (byte-identical listing when no hide is active) + reason-tagged
+            # packing-model diagnostics (why=o/s/q, first bad entry).
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/nomount-erofs-dirent-parity.patch") > "$RUNNER_TEMP/prism-erofs-c3.log" 2>&1
+            c3_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/prism-erofs-c3.log"
+            if (( c3_rc != 0 )); then
+              echo "::error title=OSS CxF4 NoMount::erofs dirent parity patch failed with exit $c3_rc"
+              exit 1
+            fi
+            # C6 (stealth): /sys/fs/ext4/loop* app-uid visibility gate
+            # (fs/susfs.c helper + fs/kernfs/dir.c shared gate), on top of the
+            # delta's gapfill sections.
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/stealth-c6-loop-sysfs.patch") > "$RUNNER_TEMP/prism-c6-loop.log" 2>&1
+            c6_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/prism-c6-loop.log"
+            if (( c6_rc != 0 )); then
+              echo "::error title=OSS CxF4 NoMount::c6 loop-sysfs patch failed with exit $c6_rc"
+              exit 1
+            fi
+            c3c6_leftover="$(find "$OSS_ROOT" -name '*.rej' | sort)"
+            if [[ -n "$c3c6_leftover" ]]; then
+              echo "::error title=OSS CxF4 NoMount::rejected hunks remain after C3/C6 patches: $c3c6_leftover"
+              exit 1
+            fi
+            echo 'C3/C6 stealth patches applied at fuzz=0 (erofs dirent parity + ext4 loop sysfs gate)'
+          fi
           grep -qF 'fs_initcall(nomount_init)' "$OSS_ROOT/fs/nomount.c"
           [[ "$(grep -cF 'config NOMOUNT' "$OSS_ROOT/fs/Kconfig")" == "1" ]]
           grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount.o' "$OSS_ROOT/fs/Makefile"
           [[ "$(grep -cF 'vfs_map_meta_override(inode, &dev, &ino)' "$OSS_ROOT/fs/proc/task_mmu.c")" == "1" ]]
           grep -qF 'nm_inode_hidden_from_caller(inode)' "$OSS_ROOT/fs/xattr.c"
           [[ "$(grep -cF 'nm_inode_hidden_from_caller(inode)' "$OSS_ROOT/fs/xattr.c")" == "2" ]]
+          if [ "${OSS_C3C6:-false}" = "true" ]; then
+            grep -qF 'nm_dir_stock_for_caller(pdir)' "$OSS_ROOT/fs/nomount.c"
+            grep -qF 'does not match the packing model: why=' "$OSS_ROOT/fs/nomount.c"
+            grep -qF 'bool susfs_sysfs_ext4_loop_hidden(const char *parent_name, const char *kn_name)' "$OSS_ROOT/fs/susfs.c"
+            grep -qF 'susfs_sysfs_ext4_loop_hidden' "$OSS_ROOT/fs/kernfs/dir.c"
+            grep -qF 'susfs_kernfs_child_hidden(parent->name, kn->name)' "$OSS_ROOT/fs/kernfs/dir.c"
+            grep -qF 'susfs_kernfs_child_hidden(parent->name, name)' "$OSS_ROOT/fs/kernfs/dir.c"
+          fi
           [[ "$(grep -cF 'nm_fionread_isize(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
           [[ "$(grep -cF 'nm_fioqsize_bytes(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
           [[ "$(grep -cF 'nm_lock_eof(filp)' "$OSS_ROOT/fs/locks.c")" == "1" ]]
@@ -3193,6 +3247,9 @@ jobs:
             echo "- Engine: NoMount-Suite \"Prism\" (github.com/Bouteillepleine/NoMount-Suite @ $pin_sha, hookless/ path) -- replaces maxsteeel/nomount entirely; exactly one metamodule engine ships"
             echo '- Integration: hookless/patches/nomount_kernel_integration.patch at --fuzz=0 (fs/Kconfig config NOMOUNT, fs/Makefile nomount.o, show_map_vma dev/ino override, vfs_getxattr guard) + nomount_fionread_file_ioctl.patch (the 4.9-5.4 variant: file_ioctl FIONREAD, FIOQSIZE, flock SEEK_END) + scripts/oss-cxf4/nomount-listxattr-parity.patch at --fuzz=0 (vfs_listxattr mirror of the vfs_getxattr guard; closes the llistxattr==0/lgetxattr>0 oracle) + hookless/src/nomount.c and nomount.h copied to fs/'
             echo '- SUSFS-first re-anchor: the delta sus_kstat block sits between the pgoff line and the anchor brace in show_map_vma(), so the task_mmu hunk was placed by hand from its own reject at the same anchor, ahead of the SUSFS block -- SUSFS v2.4.0 behavior is unchanged'
+            if [ "${OSS_C3C6:-false}" = "true" ]; then
+              echo '- C3/C6 stealth patches (fuzz=0): scripts/oss-cxf4/nomount-erofs-dirent-parity.patch (stock short-circuit for callers with no engine effect in the dir + reason-tagged packing-model diagnostics on the always-on nm_warn channel) + scripts/oss-cxf4/stealth-c6-loop-sysfs.patch (susfs_sysfs_ext4_loop_hidden() + shared susfs_kernfs_child_hidden() gate in fs/kernfs/dir.c)'
+            fi
             echo '- Scope: path redirection + maps dev/ino rewrite + xattr guard + size honesty (hookless-only build); the ghost/pathhide cloaks live in the NMS kernel forks and the LKM, not here, so nomount check will list them as missing -- expected for this build, not a fault'
             echo '- CONFIG_NOMOUNT=y forced at configure time (bool, built-in; no GKI prebuilt LKM is used or claimed); NoMount does not replace SUSFS v2.4.0 (both present)'
           } >> "$report"
@@ -3890,6 +3947,11 @@ jobs:
             done
             required_symbols=("${pruned_symbols[@]}")
           fi
+          if [ "${OSS_C3C6:-false}" = "true" ]; then
+            # C6 (stealth): the new kernfs/sysfs gate helper must be linked
+            # (called from fs/kernfs/dir.c; compiled under CONFIG_KSU_SUSFS).
+            required_symbols+=("susfs_sysfs_ext4_loop_hidden")
+          fi
           for symbol in "${required_symbols[@]}"; do
             if ! grep -Eq "[[:space:]]${symbol}$" "$OUT/vmlinux.symbols"; then
               fail_oss "Expected linked root symbol missing from vmlinux: $symbol"
@@ -4038,6 +4100,10 @@ jobs:
             artifact_name="$artifact_name-gapfill"
             zip_name="$zip_name-gapfill"
           fi
+          if [ "${OSS_C3C6:-false}" = "true" ]; then
+            artifact_name="$artifact_name-c3c6"
+            zip_name="$zip_name-c3c6"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4106,6 +4172,16 @@ jobs:
               echo '- Gap 7 add_key("nomount") oracle: N/A -- the Prism hookless engine registers no key_type and exposes no add_key surface (verified at the new pin); nothing to gate.'
               echo '- Gap 8 _pathhide-class: SKIPPED -- upstream main ships no kernel_patches/_pathhide for the hookless in-tree engine (the ghost/pathhide cloaks live in the NMS LKM/kernel forks, not applicable to this hookless build); porting them would add unproven 4.19 VFS surgery; remaining maps/statm surface unchanged and listed here by design.'
               echo '- On-device validation NOT claimed: Duck/Honeypot detector results are unverified until the user flashes this Image and reports back; every claim above is CI-side evidence (symbols, config, patch fuzz=0, IKCONFIG blob extraction) only.'
+            fi
+            if [ "${OSS_C3C6:-false}" = "true" ]; then
+              echo 'Stealth C3/C6 (input oss_cxf4_stealth_c3_c6=true, built on the gapfill path above) -- Honeypot C3 T1 (EROFS dirent) and C6 (ext4 loop residue):'
+              echo '- C3 EROFS listing accounting: root cause is the NoMount engine hijack of iterate_dir on served EROFS victim partitions (/system_ext/etc class): even when the merged erofs listing reproduces the packing model, callers with NO engine effect in that directory still went through the engine proxy/re-numbering machinery, and when the model check rejects the image the append path emits entries past the stock terminal. NoMount-Suite main == the pinned d185507d7445ef882b42ab0a32587c5092c587d2 (no newer dirent fix exists upstream; verified main tip = pin at build time).'
+              echo '- C3 fix 1 (stock short-circuit): scripts/oss-cxf4/nomount-erofs-dirent-parity.patch makes nomount_hijacked_iterate_dir() hand the ORIGINAL fop->iterate straight to any caller that would see no engine effect in that dir (nothing served/shadowed/whiteouted for it) -- byte-identical stock listing when no intentional hide is active; visible children re-enable the engine paths so NoMount hide/serving behavior is unchanged.'
+              echo '- C3 fix 2 (diagnostics): the packing-model rejection is now reported with the failing check (why=o offset model / s terminal size / q byte order) and the first offending entry (index/roff/len) on the always-on nm_warn channel -- on-device dmesg after flashing identifies the exact image packing quirk for a precise follow-up.'
+              echo '- C3 residual (honest): a caller that IS served content in a hijacked EROFS dir (module file visible to that uid) still takes the engine merged/append path; if the image packing model is rejected on-device (dmesg why=o/s/q), full parity for that dir needs a packing-model extension in a follow-up -- CI cannot prove Honeypot parity, only stock-equivalence for non-served callers.'
+              echo '- C6 ext4 loop residue: traced the creator -- the NoMount hookless engine and its module userspace create no loop devices and mount nothing (grep at the pin); the ~5 ext4 loop* nodes come from outside the engine (module host or leftovers). Kernel-side reduction shipped regardless of creator: susfs_sysfs_ext4_loop_hidden() hides the loop<N> children of /sys/fs/ext4 from callers with uid >= 10000 (shared susfs_kernfs_child_hidden() gate in fs/kernfs/dir.c lookup+readdir); uid < 10000 (vold/system/shell/root) always exempt; compiled under CONFIG_KSU_SUSFS so it stays active regardless of the priority filter; module file serving unaffected (it reads through the mounted fs, not sysfs). Residual: an app that can read sysfs via a uid < 10000 vehicle (none known for untrusted_app) would bypass the gate.'
+              echo '- C3/C6 CI evidence: both patches applied at --fuzz=0 with structural greps; susfs_sysfs_ext4_loop_hidden required in the linked-symbol gate; NoMount pin unchanged (no newer main needed); prior gapfill gates (IKCONFIG scrub, listxattr parity, ENABLE_LOG=n) all still active in this build.'
+              echo '- On-device validation NOT claimed for C3/C6 either: retest Honeypot after flashing (BRENE optional, Priority UID Filter OFF for the A/B) and capture dmesg if C3 T1 persists -- the why=o/s/q line names the exact packing quirk.'
             fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
               echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ d185507d7445ef882b42ab0a32587c5092c587d2, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.15; pin bumped from 74d6c202280ac49a717553ef31c750741f21a1f5, +45 commits of detection-leak fixes); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
