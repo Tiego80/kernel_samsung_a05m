@@ -53,13 +53,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_stealth_gapfill:
+        description: "Stealth gapfill rebuild on the UAPI7+NoMount production path: IKCONFIG scrub of CONFIG_KSU*/CONFIG_NOMOUNT* from the embedded /proc/config.gz, NoMount-Suite Prism pin bump 74d6c20 -> d185507 (engine 1.36.15) + vfs_listxattr parity patch, cgroup apps/uid_* filter for the priority UID filter (+ pershoot raw-UID/wildcard parsing), CONFIG_KSU_SUSFS_ENABLE_LOG=n, uname(2)//proc/version spoof parity. Requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true (wifi_bt may combine); never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1265,7 +1270,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1364,6 +1369,7 @@ jobs:
           OSS_VANILLA_INPUT: ${{ inputs.oss_cxf4_vanilla }}
           OSS_NOMOUNT_INPUT: ${{ inputs.oss_cxf4_nomount }}
           OSS_KSUN_UAPI7_INPUT: ${{ inputs.oss_cxf4_ksun_uapi7 }}
+          OSS_GAPFILL_INPUT: ${{ inputs.oss_cxf4_stealth_gapfill }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1373,6 +1379,17 @@ jobs:
           echo "OSS_VANILLA=$OSS_VANILLA_INPUT" >> "$GITHUB_ENV"
           echo "OSS_NOMOUNT=$OSS_NOMOUNT_INPUT" >> "$GITHUB_ENV"
           echo "OSS_KSUN_UAPI7=$OSS_KSUN_UAPI7_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_GAPFILL=$OSS_GAPFILL_INPUT" >> "$GITHUB_ENV"
+          if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
+              exit 1
+            fi
+            if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1768,7 +1785,7 @@ jobs:
             echo
             echo '## Production kernel integration delta'
             echo
-            echo "- Patch: \`scripts/oss-cxf4/kernel-delta.patch\` (46 files ported from production tip $GITHUB_SHA)"
+            echo "- Patch: \`scripts/oss-cxf4/kernel-delta.patch\` (49 files ported from production tip $GITHUB_SHA)"
             echo "- \`patch\` exit status: $patch_status"
             echo "- Rejected files: $rej_count"
             if (( rej_count > 0 )); then
@@ -2078,7 +2095,7 @@ jobs:
             echo '- Recommended manager APK: BakaSU_v1.0.0_35341-arm64-v8a-release.apk (BakaSU project release v1.0.0, arm64 build for SM-A055F; the universal variant BakaSU_v1.0.0_35341-universal-release.apk also works; official KernelSU/KOWSU managers also work via multi-manager support)'
             echo '- SUSFS: v2.4.0 NON-GKI kernel side carried by scripts/oss-cxf4/kernel-delta.patch (simonpunk surface: sus path/mount/kstat/map, open redirect, priority UID filter, spoof uname/cmdline, enable log, hide susfs symbols)'
             echo '- Hook mode: CONFIG_KSU_SUSFS=y (BakaSU "SUSFS Inline Hook" choice; every KSU_SUSFS_* feature config depends on this choice); call sites wired SUSFS-Inline style per the susfs4ksu kernel patch (execveat in __do_execve_file; getname_flags+filename_lookup for faccessat/stat in do_faccessat/vfs_statx; static-key gated sys_read and vfs_fstat; flagless input; setresuid/sys_reboot under CONFIG_KSU)'
-            echo '- BakaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support; its ksu_selinux_hide_* name-list entries are inert strings in this build)'
+            echo '- BakaSU-mode delta exclusions (50 -> 36 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for BakaSU execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support; its ksu_selinux_hide_* name-list entries are inert strings in this build)'
             echo '- Compat shims (BakaSU v1.0.0 vs pinned SUSFS v2.4.0): (1) dispatch.c CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING case wrapped in #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING (BakaSU Kconfig lacks that option while v2.4.0 gates susfs_set_avc_log_spoofing behind it); (2) dispatch.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER case removed; (3) throne_tracker.c susfs_parse_sus_path_app_strings() call removed -- (2)(3) are SUSFS >v2.4.0 surface; each is the sole reference, re-verified against the v1.0.0 tree by full kernel/ symbol scan'
             echo '- SELinux-hide: BakaSU upstream feature/selinux_hide KEPT as shipped (default disabled, no v8 names); KernelSU-Next and KSUN hide-v8: NOT present; AVC log spoofing: not offered by BakaSU Kconfig, shim keeps it OFF (documented)'
             echo '- SU-path exposure audit: BakaSU/ksud does NOT create or publish /system/bin/su (kernel sucompat only redirects allowed-uid access of the literal path to /data/adb/ksu/bin/ksud; ksud embedded assets are bootctl/busybox/waitsys only) -- a physical /system/bin/su on device is a leftover from a prior root/module; kernel mitigation applied: /system/bin/su, /system/xbin/su, /sbin/su and /su/bin/su are auto-registered as SUSFS sus_path at post-fs-data and boot-completed so umounted apps with uid >= 10000 see ENOENT, while allowed root shells stay unaffected; userspace steps: remove the leftover file (check /data/adb/modules/*/system/bin/su) and add the detector app to the manager umount denylist'
@@ -2237,7 +2254,7 @@ jobs:
             echo '- Hook mode: CONFIG_KSU_SUSFS=y + CONFIG_KSU_SUSFS_INLINE_HOOK=y (Nova SUSFS Inline; only supported hook backend with SUSFS enabled; KSU_HACK_ARM64_BRANCH_LINK depends on !KSU_SUSFS and stays off; this Kconfig has no KSU_MANUAL_HOOK/KSU_TRACEPOINT_HOOK symbols)'
             echo '- KPM: OFF - CONFIG_KPM defaults to n and Nova compiles all KPM code out below Linux 5.10 (KSU_CAN_USE_KPM), so it is a no-op on 4.19 (documented, not enabled)'
             echo '- Call sites wired per the Nova SUSFS ABI: ksu_handle_execveat + ksu_handle_post_execveat_sucompat in __do_execve_file behind static_branch_likely(&ksu_su_compat_enabled); getname_flags+filename_lookup struct filename ** faccessat/stat behind the same su_compat key;1-arg ksu_handle_sys_read behind ksu_is_init_rc_hook_enabled; ksu_handle_vfs_fstat behind the same key; input behind ksu_is_input_hook_enabled; setresuid/sys_reboot under CONFIG_KSU'
-            echo '- Nova-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for Nova execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support)'
+            echo '- Nova-mode delta exclusions (50 -> 36 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for Nova execveat), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support)'
             echo '- Compat shims (Nova pin vs pinned SUSFS v2.4.0): (1) kernel/Kconfig gains config KSU_SUSFS_AVC_LOG_SPOOFING (default y) so v2.4.0 AVC log spoofing compiles in and stays ENABLED; (2) supercall.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER case removed; (3) pkg_observer.c susfs_parse_sus_path_app_strings() blocks removed - (2)(3) are SUSFS >v2.4.0 surface absent from the v2.4.0 kernel side (sole references, verified by symbol scan)'
             echo '- SELinux-hide v8: NOT present; KernelSU-Next: NOT present; BakaSU: NOT present; Nova ships its own feature/selinux_hide upstream (kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
           } >> "$report"
@@ -3013,7 +3030,7 @@ jobs:
             echo '- Hook mode: CONFIG_KSU_SUSFS=y + CONFIG_KSU_HOOK_SUSFS_INLINE=y (FinaSU SUSFS Inline choice; tracepoint backend off; kernel/Kbuild runs tools/check_susfs_inline.sh at build time against fs/exec.c, fs/open.c, fs/read_write.c, fs/stat.c, drivers/input/input.c, kernel/reboot.c, kernel/sys.c)'
             echo '- KPROBES: ON - CONFIG_KPROBES=y is a hard Kconfig dependency of FinaSU (config KSU depends on KPROBES && EXT4_FS); SUSFS Inline registers no syscall kprobes (documented deviation from the BakaSU/Nova kprobes-off baseline)'
             echo '- Call sites wired per FinaSU ABI: execveat/execveat_sucompat selected by argv.is_compat in do_execveat_common (aliases - exactly one run); ksu_setup_preinit_file before __do_execve_file; ksu_handle_post_execveat_sucompat + ksu_preinit_handle_post_execveat at out_ret before putname; struct filename ** faccessat/stat via getname_flags+filename_lookup; 1-arg ksu_handle_sys_read behind ksu_is_init_rc_hook_enabled; ksu_handle_vfs_fstat behind the same key; input behind ksu_is_input_hook_enabled; setresuid/sys_reboot under CONFIG_KSU'
-            echo '- FinaSU-mode delta exclusions (46 -> 32 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for FinaSU execveat/preinit), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support)'
+            echo '- FinaSU-mode delta exclusions (50 -> 36 files): security/selinux/* (8), include/linux/ksu_selinux_hide.h, fs/exec.c (rewired for FinaSU execveat/preinit), scripts/kernelsu/* (KSUN setup assets); scripts/kallsyms.c IS applied (SUSFS --ksu-susfs-symbol-hide support)'
             echo '- Compat shims (FinaSU pin vs pinned SUSFS v2.4.0): kernel/Kconfig gains config KSU_SUSFS_AVC_LOG_SPOOFING (default y) so v2.4.0 AVC log spoofing compiles in and stays ENABLED; SUS_PATH UID-filter / susfs_parse_sus_path_app_strings shims not needed (asserted absent from FinaSU)'
             echo '- SELinux-hide v8: NOT present (KernelSU-Next, BakaSU, SukiSU-Nova and hide-v8 deliberately excluded; FinaSU ships its own SELinux layer upstream, kept as shipped); connectivity: G85-JDM port present; OSS + CXF4 overlay: yes'
           } >> "$report"
@@ -3027,9 +3044,9 @@ jobs:
           export SUITE_DIR="$RUNNER_TEMP/nomount-suite"
           echo "SUITE_DIR=$SUITE_DIR" >> "$GITHUB_ENV"
           git clone --filter=blob:none https://github.com/Bouteillepleine/NoMount-Suite "$SUITE_DIR"
-          git -C "$SUITE_DIR" checkout --detach 74d6c202280ac49a717553ef31c750741f21a1f5
+          git -C "$SUITE_DIR" checkout --detach d185507d7445ef882b42ab0a32587c5092c587d2
           pin_sha="$(git -C "$SUITE_DIR" rev-parse HEAD)"
-          expect_sha="74d6c202280ac49a717553ef31c750741f21a1f5"
+          expect_sha="d185507d7445ef882b42ab0a32587c5092c587d2"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
             echo "::error title=OSS CxF4 NoMount::NoMount-Suite pin mismatch: got $pin_sha want $expect_sha"
             exit 1
@@ -3126,6 +3143,18 @@ jobs:
             echo "::error title=OSS CxF4 NoMount::fionread_file_ioctl patch failed with exit $fio_rc (4.19 must take the file_ioctl variant at fuzz=0)"
             exit 1
           fi
+          # 3/3 vfs_listxattr parity (stealth gapfill gap 4): mirror the
+          # vfs_getxattr guard onto vfs_listxattr so the llistxattr==0 &&
+          # lgetxattr(security.selinux)>0 pure-virtual-dir oracle is closed.
+          set +e
+          (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/nomount-listxattr-parity.patch") > "$RUNNER_TEMP/prism-listxattr.log" 2>&1
+          lxa_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/prism-listxattr.log"
+          if (( lxa_rc != 0 )); then
+            echo "::error title=OSS CxF4 NoMount::listxattr parity patch failed with exit $lxa_rc"
+            exit 1
+          fi
           leftover_rej="$(find "$OSS_ROOT" -name '*.rej' | sort)"
           if [[ -n "$leftover_rej" ]]; then
             echo "::error title=OSS CxF4 NoMount::rejected hunks remain after both patches: $leftover_rej"
@@ -3141,6 +3170,7 @@ jobs:
           grep -qF 'obj-$(CONFIG_NOMOUNT) += nomount.o' "$OSS_ROOT/fs/Makefile"
           [[ "$(grep -cF 'vfs_map_meta_override(inode, &dev, &ino)' "$OSS_ROOT/fs/proc/task_mmu.c")" == "1" ]]
           grep -qF 'nm_inode_hidden_from_caller(inode)' "$OSS_ROOT/fs/xattr.c"
+          [[ "$(grep -cF 'nm_inode_hidden_from_caller(inode)' "$OSS_ROOT/fs/xattr.c")" == "2" ]]
           [[ "$(grep -cF 'nm_fionread_isize(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
           [[ "$(grep -cF 'nm_fioqsize_bytes(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
           [[ "$(grep -cF 'nm_lock_eof(filp)' "$OSS_ROOT/fs/locks.c")" == "1" ]]
@@ -3161,7 +3191,7 @@ jobs:
             echo '## NoMount kernel engine (built-in)'
             echo
             echo "- Engine: NoMount-Suite \"Prism\" (github.com/Bouteillepleine/NoMount-Suite @ $pin_sha, hookless/ path) -- replaces maxsteeel/nomount entirely; exactly one metamodule engine ships"
-            echo '- Integration: hookless/patches/nomount_kernel_integration.patch at --fuzz=0 (fs/Kconfig config NOMOUNT, fs/Makefile nomount.o, show_map_vma dev/ino override, vfs_getxattr guard) + nomount_fionread_file_ioctl.patch (the 4.9-5.4 variant: file_ioctl FIONREAD, FIOQSIZE, flock SEEK_END) + hookless/src/nomount.c and nomount.h copied to fs/'
+            echo '- Integration: hookless/patches/nomount_kernel_integration.patch at --fuzz=0 (fs/Kconfig config NOMOUNT, fs/Makefile nomount.o, show_map_vma dev/ino override, vfs_getxattr guard) + nomount_fionread_file_ioctl.patch (the 4.9-5.4 variant: file_ioctl FIONREAD, FIOQSIZE, flock SEEK_END) + scripts/oss-cxf4/nomount-listxattr-parity.patch at --fuzz=0 (vfs_listxattr mirror of the vfs_getxattr guard; closes the llistxattr==0/lgetxattr>0 oracle) + hookless/src/nomount.c and nomount.h copied to fs/'
             echo '- SUSFS-first re-anchor: the delta sus_kstat block sits between the pgoff line and the anchor brace in show_map_vma(), so the task_mmu hunk was placed by hand from its own reject at the same anchor, ahead of the SUSFS block -- SUSFS v2.4.0 behavior is unchanged'
             echo '- Scope: path redirection + maps dev/ino rewrite + xattr guard + size honesty (hookless-only build); the ghost/pathhide cloaks live in the NMS kernel forks and the LKM, not here, so nomount check will list them as missing -- expected for this build, not a fault'
             echo '- CONFIG_NOMOUNT=y forced at configure time (bool, built-in; no GKI prebuilt LKM is used or claimed); NoMount does not replace SUSFS v2.4.0 (both present)'
@@ -3461,6 +3491,14 @@ jobs:
             ./scripts/config --file "$OUT/.config" \
               --enable NOMOUNT 2>&1 | tee -a "$OUT/configure.log"
           fi
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            # Gap 5 (stealth gapfill): SUSFS dmesg noise off. Peer stealth
+            # builds run CONFIG_KSU_SUSFS_ENABLE_LOG=n; untrusted_app cannot
+            # read kmsg under SELinux enforcing, but the log spam is still a
+            # battery/side-channel cost, so it is compiled out entirely.
+            ./scripts/config --file "$OUT/.config" \
+              --disable KSU_SUSFS_ENABLE_LOG 2>&1 | tee -a "$OUT/configure.log"
+          fi
           make O="$OUT" olddefconfig >> "$OUT/configure.log" 2>&1
 
           declare -A kcfg_known_cache=()
@@ -3520,7 +3558,11 @@ jobs:
           require_config 'CONFIG_KSU_SUSFS_SUS_MOUNT=y'
           require_config 'CONFIG_KSU_SUSFS_SUS_KSTAT=y'
           require_config 'CONFIG_KSU_SUSFS_SPOOF_UNAME=y'
-          require_config 'CONFIG_KSU_SUSFS_ENABLE_LOG=y'
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            require_config '# CONFIG_KSU_SUSFS_ENABLE_LOG is not set'
+          else
+            require_config 'CONFIG_KSU_SUSFS_ENABLE_LOG=y'
+          fi
           require_config 'CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y'
           require_config 'CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y'
           require_config 'CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y'
@@ -3599,7 +3641,7 @@ jobs:
           fi
 
           echo '=== Effective configuration ==='
-          grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_NOMOUNT=|# CONFIG_NOMOUNT|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
+            grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_NOMOUNT=|# CONFIG_NOMOUNT|CONFIG_IKCONFIG=|CONFIG_IKCONFIG_PROC=|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
@@ -3645,6 +3687,13 @@ jobs:
             extra_make_args+=(KSU_EXPECTED_SIZE=0x02cc)
             extra_make_args+=(KSU_EXPECTED_HASH=2d89b50aaf1db013c2b6738f973f48b62ea21a3a8d7216bfec3521065d448458)
           fi
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            # Gap 1 (stealth gapfill): scrub CONFIG_KSU*/CONFIG_NOMOUNT* from
+            # the embedded /proc/config.gz copy of .config (kernel/Makefile
+            # IKCONFIG_SCRUB_ROOT_TOKENS hook); the dedicated gate below
+            # verifies the built Image blob afterwards.
+            extra_make_args+=(IKCONFIG_SCRUB_ROOT_TOKENS=1)
+          fi
           make O="$OUT" -j"$(nproc)" \
             LLVM=1 \
             LLVM_IAS=1 \
@@ -3682,6 +3731,37 @@ jobs:
           echo "Image size: $image_size bytes (gate: >= $min_image_size)"
           echo "- Image size: $image_size bytes (healthy-size gate >= $min_image_size passed)" >> "$report"
           echo "$image_size" > "$OUT/image-size.txt"
+
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            echo '=== IKCONFIG scrub gate (gapfill gap 1) ==='
+            cfg_blob="$OUT/ikconfig-extracted.txt"
+            pos="$(grep -aboF 'IKCFG_ST' "$OUT/arch/arm64/boot/Image" | head -n 1 | cut -d: -f1 || true)"
+            if [[ -z "$pos" ]]; then
+              fail_oss 'IKCONFIG scrub gate: IKCFG_ST magic not found in the built Image (no embedded config blob).'
+            fi
+            tail -c +"$((pos + 9))" "$OUT/arch/arm64/boot/Image" | gzip -d > "$cfg_blob" 2> "$OUT/ikconfig-gunzip.log" || true
+            if [[ ! -s "$cfg_blob" ]]; then
+              cat "$OUT/ikconfig-gunzip.log" || true
+              fail_oss 'IKCONFIG scrub gate: embedded config blob did not extract (empty output).'
+            fi
+            if ! grep -q '^CONFIG_ARM64=y$' "$cfg_blob"; then
+              fail_oss 'IKCONFIG scrub gate: positive control CONFIG_ARM64=y missing from the extracted blob (extraction unreliable).'
+            fi
+            if grep -qE '^(CONFIG_(KSU|NOMOUNT)|# CONFIG_(KSU|NOMOUNT))' "$cfg_blob"; then
+              grep -E '^(CONFIG_(KSU|NOMOUNT)|# CONFIG_(KSU|NOMOUNT))' "$cfg_blob" | head -n 5 || true
+              fail_oss 'IKCONFIG scrub gate: CONFIG_KSU*/CONFIG_NOMOUNT* tokens remain in the embedded /proc/config blob.'
+            fi
+            if grep -aF 'CONFIG_KSU_MANUAL_HOOK=y' "$OUT/arch/arm64/boot/Image" >/dev/null; then
+              fail_oss 'IKCONFIG scrub gate: raw Image still contains the CONFIG_KSU_MANUAL_HOOK=y token.'
+            fi
+            {
+              echo
+              echo '## IKCONFIG scrub gate (gap 1)'
+              echo
+              echo "- Passed: extracted the IKCFG_ST config blob from the built Image ($(wc -l < "$cfg_blob") lines); positive control CONFIG_ARM64=y present; zero CONFIG_KSU*/CONFIG_NOMOUNT* tokens (CONFIG_KSU, CONFIG_KSU_MANUAL_HOOK, CONFIG_KSU_SUSFS*, CONFIG_NOMOUNT all scrubbed at gzip time via kernel/Makefile IKCONFIG_SCRUB_ROOT_TOKENS=1); raw-Image token backstop clean; CONFIG_IKCONFIG_PROC stays y (stock-like /proc/config.gz without root tokens)."
+            } >> "$report"
+            echo "IKCONFIG scrub gate passed: $(wc -l < "$cfg_blob") lines, no CONFIG_KSU*/CONFIG_NOMOUNT* tokens"
+          fi
 
           echo '=== Root symbol verification ==='
           "$CLANG_BIN/llvm-nm" "$OUT/vmlinux" > "$OUT/vmlinux.symbols"
@@ -3797,6 +3877,18 @@ jobs:
               susfs_is_priority_uid_filtered
               susfs_set_priority_uid_filter
             )
+          fi
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            # Gap 5 (stealth gapfill): CONFIG_KSU_SUSFS_ENABLE_LOG=n compiles
+            # susfs_enable_log out of fs/susfs.c, so drop it from the required
+            # symbol set for this build only.
+            pruned_symbols=()
+            for s in "${required_symbols[@]}"; do
+              if [ "$s" != "susfs_enable_log" ]; then
+                pruned_symbols+=("$s")
+              fi
+            done
+            required_symbols=("${pruned_symbols[@]}")
           fi
           for symbol in "${required_symbols[@]}"; do
             if ! grep -Eq "[[:space:]]${symbol}$" "$OUT/vmlinux.symbols"; then
@@ -3942,6 +4034,10 @@ jobs:
             artifact_name='samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
             zip_name='kernel-samsung-a05m-OSS-CXF4-ksun-susfs-v8-wifi-bt-fix'
           fi
+          if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+            artifact_name="$artifact_name-gapfill"
+            zip_name="$zip_name-gapfill"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -3999,9 +4095,21 @@ jobs:
               echo 'SUSFS: v2.4.0 NON-GKI (sus path/mount/kstat, spoof uname and cmdline, open redirect, sus map, priority UID filter, enable log, AVC log spoofing, hide symbols)'
               echo 'SELinux-hide: v8 timing-parity (production Duck CLEAR variant: status/access parity, Netlink EINVAL, same-FD 22 then 16, context INVALID)'
             fi
+            if [ "${OSS_GAPFILL:-false}" = "true" ]; then
+              echo 'Stealth gapfill (input oss_cxf4_stealth_gapfill=true) -- kernel-side root-hiding gaps closed in this rebuild:'
+              echo '- Gap 1 IKCONFIG scrub: CLOSED -- every line containing CONFIG_KSU* or CONFIG_NOMOUNT* is stripped from the /proc/config.gz blob at gzip time (kernel/Makefile IKCONFIG_SCRUB_ROOT_TOKENS=1); CI gate extracts the IKCFG_ST blob from the built Image and asserts zero tokens + positive control (CONFIG_IKCONFIG_PROC stays y, stock-like view).'
+              echo '- Gap 2 NoMount pin bump: CLOSED -- 74d6c202280ac49a717553ef31c750741f21a1f5 -> d185507d7445ef882b42ab0a32587c5092c587d2 (main, +45 commits: overlay/public/cached opens, stock folder listings, dentry cache, whiteout/inotify, hide-list >128 apps, engine 1.36.15); integration + fionread patches re-applied at --fuzz=0 (task_mmu re-anchor unchanged); matching userspace zip 00_NoMount-Module-v1.3.222.zip.'
+              echo '- Gap 3 priority-uid residual: CLOSED -- (a) pershoot 2e6b993 "Enhance priority UID filter" ported to fs/susfs.c (raw numeric uids accepted without VFS stat -> filter works before CE unlock; "all"/"*" blanket wildcard); (b) cgroup apps/uid_* dirs of filtered uids hidden from readdir+lookup for callers with uid >= 10000 (uid < 10000 always exempt) via susfs_cgroup_uid_dir_hidden() wired into fs/kernfs/dir.c; both views share the same bitmap so getpriority and cgroup listing cannot disagree.'
+              echo '- Gap 4 vfs_listxattr parity: CLOSED -- scripts/oss-cxf4/nomount-listxattr-parity.patch mirrors the Prism vfs_getxattr guard onto vfs_listxattr at --fuzz=0; the llistxattr==0 && lgetxattr(security.selinux)>0 pure-virtual-dir oracle no longer distinguishes hidden dirs.'
+              echo '- Gap 5 SUSFS dmesg noise: CLOSED -- CONFIG_KSU_SUSFS_ENABLE_LOG=n (susfs_enable_log compiled out; symbol gate updated; the SUSFS feature line above lists the carried delta surface, the effective build compiles the logging out).'
+              echo '- Gap 6 uname//proc/version parity: CLOSED -- fs/proc/version.c applies susfs_spoof_uname under the same static key and seqlock as uname(2), so spoofed and real views are consistent (no LOCALVERSION -Hoshi星 split between views for app uids); documented residual: /proc/sys/kernel/{osrelease,version} sysctl reads stay real (spoofing the shared write/read sysctl handler risks breaking hostname/sysctl writes; lower-priority surface).'
+              echo '- Gap 7 add_key("nomount") oracle: N/A -- the Prism hookless engine registers no key_type and exposes no add_key surface (verified at the new pin); nothing to gate.'
+              echo '- Gap 8 _pathhide-class: SKIPPED -- upstream main ships no kernel_patches/_pathhide for the hookless in-tree engine (the ghost/pathhide cloaks live in the NMS LKM/kernel forks, not applicable to this hookless build); porting them would add unproven 4.19 VFS surgery; remaining maps/statm surface unchanged and listed here by design.'
+              echo '- On-device validation NOT claimed: Duck/Honeypot detector results are unverified until the user flashes this Image and reports back; every claim above is CI-side evidence (symbols, config, patch fuzz=0, IKCONFIG blob extraction) only.'
+            fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-              echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 74d6c202280ac49a717553ef31c750741f21a1f5, hookless/ in-tree path); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
-              echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module from the NoMount-Suite release (NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
+              echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ d185507d7445ef882b42ab0a32587c5092c587d2, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.15; pin bumped from 74d6c202280ac49a717553ef31c750741f21a1f5, +45 commits of detection-leak fixes); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
+              echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.3.222.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the release zip performs no hard engine-label check for the in-tree hookless engine (the label pairing gate applies only to the GKI LKM loader), and engine 1.36.15 >= the 1.36.14 threshold that release documents; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
@@ -4023,6 +4131,7 @@ jobs:
               echo 'Hook backend: CONFIG_KSU_MANUAL_HOOK=y; Kprobes and syscall-table hooks disabled'
             fi
             echo "Integration commit: $(git rev-parse HEAD)"
+            echo 'On-device validation: NOT claimed -- Duck/Honeypot detector results are unverified until the user flashes this Image and reports back; everything above is CI-side evidence only'
             echo "Image size: $image_size bytes"
             echo "Clang: $("$CLANG_BIN/clang" --version | head -n 1)"
             echo "Cross GCC: $("$GCC_BIN/aarch64-none-linux-gnu-gcc" --version | head -n 1)"

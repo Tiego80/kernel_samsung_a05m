@@ -1,0 +1,29 @@
+NoMount-Suite Prism (SM-A055F stack): vfs_listxattr parity for the vfs_getxattr guard.
+
+The suite's nomount_kernel_integration.patch guards vfs_getxattr() with
+nm_inode_hidden_from_caller() so hidden inodes answer -ENOENT to xattr reads.
+vfs_listxattr() was left unguarded, which leaves the pure-virtual-directory
+oracle "llistxattr fails/returns 0 while lgetxattr(security.selinux) succeeds"
+open. This mirrors the guard onto vfs_listxattr() with the same pattern, the
+same -ENOENT answer and the same CONFIG_NOMOUNT build gate (no broad VFS
+rewrite). Apply directly after nomount_kernel_integration.patch; verified to
+land at --fuzz=0 both on the pristine tree and after the integration patch.
+
+Local verification (2026-12-12): patch -p1 --fuzz=0 --batch against
+fs/xattr.c with the integration patch already applied -> "Hunk #1 succeeded
+at 403 (offset 6 lines)", no rejects; standalone apply identical.
+--- a/fs/xattr.c
++++ b/fs/xattr.c
+@@ -397,6 +397,12 @@
+ 	error = security_inode_listxattr(dentry);
+ 	if (error)
+ 		return error;
++#ifdef CONFIG_NOMOUNT
++	{ extern bool nm_inode_hidden_from_caller(const struct inode *);
++	  if (nm_inode_hidden_from_caller(inode))
++		  return -ENOENT; }
++#endif
++
+ 	if (inode->i_op->listxattr && (inode->i_opflags & IOP_XATTR)) {
+ 		error = inode->i_op->listxattr(dentry, list, size);
+ 	} else {

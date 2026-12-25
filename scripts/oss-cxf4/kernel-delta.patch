@@ -9663,3 +9663,322 @@ index 9e803d2a6..f6d41a657 100755
  
  	if (!ctx)
  		return 0;
+diff --git a/fs/kernfs/dir.c b/fs/kernfs/dir.c
+index 5a4e3aa8b..43417cdf9 100755
+--- a/fs/kernfs/dir.c
++++ b/fs/kernfs/dir.c
+@@ -1074,6 +1074,16 @@ struct kernfs_node *kernfs_create_empty_dir(struct kernfs_node *parent,
+ 	return ERR_PTR(rc);
+ }
+ 
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++/*
++ * SUSFS priority UID filter (cgroup apps/uid_* residual): the uid_<n>
++ * subdirectories of uids hidden by the getpriority filter are also hidden
++ * from readdir/lookup for app callers (uid >= 10000; uid < 10000 always
++ * exempt). Implemented in fs/susfs.c so both views share one bitmap.
++ */
++extern bool susfs_cgroup_uid_dir_hidden(const char *parent_name, const char *kn_name);
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
+ static struct dentry *kernfs_iop_lookup(struct inode *dir,
+ 					struct dentry *dentry,
+ 					unsigned int flags)
+@@ -1091,6 +1101,13 @@ static struct dentry *kernfs_iop_lookup(struct inode *dir,
+ 
+ 	kn = kernfs_find_ns(parent, dentry->d_name.name, ns);
+ 
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++	if (kn && susfs_cgroup_uid_dir_hidden(parent->name, kn->name)) {
++		ret = ERR_PTR(-ENOENT);
++		goto out_unlock;
++	}
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
+ 	/* no such entry */
+ 	if (!kn || !kernfs_active(kn)) {
+ 		ret = NULL;
+@@ -1687,6 +1704,11 @@ static int kernfs_fop_readdir(struct file *file, struct dir_context *ctx)
+ 		int len = strlen(name);
+ 		ino_t ino = pos->id.ino;
+ 
++#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++		if (susfs_cgroup_uid_dir_hidden(parent->name, name))
++			continue;
++#endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++
+ 		ctx->pos = pos->hash;
+ 		file->private_data = pos;
+ 		kernfs_get(pos);
+diff --git a/fs/proc/version.c b/fs/proc/version.c
+index b449f1865..9c89121c4 100755
+--- a/fs/proc/version.c
++++ b/fs/proc/version.c
+@@ -1,17 +1,46 @@
+ // SPDX-License-Identifier: GPL-2.0
+ #include <linux/fs.h>
+ #include <linux/init.h>
++#include <linux/jump_label.h>
+ #include <linux/kernel.h>
+ #include <linux/proc_fs.h>
++#include <linux/semaphore.h>
+ #include <linux/seq_file.h>
+ #include <linux/utsname.h>
+ 
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++/*
++ * uname(2)//proc/version parity (stealth gapfill gap 6): serve the same
++ * SUSFS spoofed release/version that SYSCALL_DEFINE1(newuname) serves
++ * (kernel/sys.c), under the same static key and seqlock, so app-uid callers
++ * never see a custom LOCALVERSION banner split between the two views.
++ */
++extern struct static_key_false susfs_is_uname_spoof_buffer_set;
++extern void susfs_spoof_uname(struct new_utsname *tmp);
++#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++
+ static int version_proc_show(struct seq_file *m, void *v)
+ {
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++	if (static_branch_likely(&susfs_is_uname_spoof_buffer_set)) {
++		struct new_utsname tmp;
++
++		down_read(&uts_sem);
++		memcpy(&tmp, utsname(), sizeof(tmp));
++		susfs_spoof_uname(&tmp);
++		up_read(&uts_sem);
++		seq_printf(m, linux_proc_banner,
++			   tmp.sysname,
++			   tmp.release,
++			   tmp.version);
++		return 0;
++	}
++#endif // #ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++
+ 	seq_printf(m, linux_proc_banner,
+-		utsname()->sysname,
+-		utsname()->release,
+-		utsname()->version);
++		   utsname()->sysname,
++		   utsname()->release,
++		   utsname()->version);
+ 	return 0;
+ }
+ 
+diff --git a/fs/susfs.c b/fs/susfs.c
+index dc69a0255..d3c42162e 100644
+--- a/fs/susfs.c
++++ b/fs/susfs.c
+@@ -1510,6 +1510,12 @@ static DEFINE_MUTEX(susfs_mutex_lock_priority_uid_filter);
+ static char *susfs_priority_app_strings = NULL;
+ /* Ensures that there is only one resolving thread running at the same time */
+ static atomic_t susfs_priority_app_strings_running = ATOMIC_INIT(0);
++/*
++ * Blanket ("all"/"*") filter state: set while parsing the app strings and
++ * published together with the bitmap under susfs_mutex_lock_priority_uid_filter
++ * (pershoot 2e6b993 "Enhance priority UID filter" port).
++ */
++static bool susfs_priority_uid_filter_all = false;
+ 
+ /*
+  * Checks whether the given string is a valid app package name.
+@@ -1637,21 +1643,26 @@ static int susfs_resolve_priority_app_uid(const char *app_name, uid_t *uid) {
+ }
+ 
+ /*
+- * Parses the comma separated list of the app package names, resolves the uid
+- * of every app and maps the uids into the given bitmap.
++ * Parses the comma separated list of the app package names (raw numeric uids
++ * and the blanket wildcards "all"/"*" are also accepted, pershoot 2e6b993
++ * "Enhance priority UID filter" port), resolves the uid of every app and maps
++ * the uids into the given bitmap.
+  *
+  * The spaces before and after the commas are ignored.
+  * The given string is modified while it is being parsed.
+  * If 'skip_failed' is true, the apps whose data path cannot be found are
+  * skipped (they are uninstalled already), otherwise an error is returned.
++ * The blanket wildcard state is reported through 'filter_all'.
+  * Returns 0 on success, a negative errno on failure.
+  */
+-static int susfs_parse_priority_app_names(char *app_str, unsigned long *bits, bool skip_failed) {
++static int susfs_parse_priority_app_names(char *app_str, unsigned long *bits, bool skip_failed, bool *filter_all) {
+ 	char *token = NULL;
+ 	char *saveptr = app_str;
+ 	uid_t uid = 0;
+ 	int ret;
+ 
++	*filter_all = false;
++
+ 	while ((token = strsep(&saveptr, ",")) != NULL) {
+ 		token = strim(token);
+ 		if (*token == '\0') {
+@@ -1659,6 +1670,29 @@ static int susfs_parse_priority_app_names(char *app_str, unsigned long *bits, bo
+ 			continue;
+ 		}
+ 
++		/* blanket wildcard filter */
++		if (!strcmp(token, "all") || !strcmp(token, "*")) {
++			*filter_all = true;
++			SUSFS_LOGI("priority_uid_filter: blanket filter enabled\n");
++			continue;
++		}
++
++		/* accept raw numeric uids (no VFS stat; works before CE unlock) */
++		if (kstrtouint(token, 10, &uid) == 0) {
++			uid = uid % 100000;
++			if (uid < SUSFS_UID_FILTER_MIN_UID || uid > SUSFS_UID_FILTER_MAX_UID) {
++				SUSFS_LOGE("uid %u is out of allowed range [%d, %d]\n",
++						uid, SUSFS_UID_FILTER_MIN_UID,
++						SUSFS_UID_FILTER_MAX_UID);
++				if (!skip_failed)
++					return -EINVAL;
++				continue;
++			}
++			set_bit(uid - SUSFS_UID_FILTER_MIN_UID, bits);
++			SUSFS_LOGI("uid '%u' is now added to priority_uid_filter_bitmap\n", uid);
++			continue;
++		}
++
+ 		if (!susfs_is_valid_app_name(token)) {
+ 			SUSFS_LOGE("invalid app name '%s'\n", token);
+ 			return -EINVAL;
+@@ -1695,6 +1729,7 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
+ 	struct cred *orig_cred = NULL;
+ 	size_t app_str_len = 0;
+ 	int err = 0;
++	bool filter_all = false;
+ 	static bool is_uid_filter_set_before = false;
+ 
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0)
+@@ -1761,7 +1796,7 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
+ 
+ 	if (is_uid_filter_set_before)
+ 		SUSFS_LOGI("renewing the priority uid filter\n");
+-	err = susfs_parse_priority_app_names(info->app_strings, new_bitmap->bits, true);
++	err = susfs_parse_priority_app_names(info->app_strings, new_bitmap->bits, true, &filter_all);
+ 
+ 	susfs_restore_creds(orig_cred);
+ 	orig_cred = NULL;
+@@ -1776,6 +1811,7 @@ void susfs_set_priority_uid_filter(void __user **user_info) {
+ 	 * never access a freed bitmap.
+ 	 */
+ 	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
++	WRITE_ONCE(susfs_priority_uid_filter_all, filter_all);
+ 	old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
+ 	rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
+ 	new_bitmap = NULL;
+@@ -1819,6 +1855,7 @@ static int susfs_priority_app_strings_worker(void *data) {
+ 	char *app_strings = NULL;
+ 	size_t app_str_len = 0;
+ 	int ret = 0;
++	bool filter_all = false;
+ 
+ 	/*
+ 	 * The data paths of the apps cannot be accessed with the selinux
+@@ -1851,7 +1888,7 @@ static int susfs_priority_app_strings_worker(void *data) {
+ 		goto out_restore_creds;
+ 
+ 	/* the apps that are uninstalled already are skipped */
+-	ret = susfs_parse_priority_app_names(app_strings, new_bitmap->bits, true);
++	ret = susfs_parse_priority_app_names(app_strings, new_bitmap->bits, true, &filter_all);
+ 	if (ret)
+ 		goto out_restore_creds;
+ 
+@@ -1860,6 +1897,7 @@ static int susfs_priority_app_strings_worker(void *data) {
+ 	 * the new one, which is then published to the readers.
+ 	 */
+ 	mutex_lock(&susfs_mutex_lock_priority_uid_filter);
++	WRITE_ONCE(susfs_priority_uid_filter_all, filter_all);
+ 	old_bitmap = rcu_dereference_protected(priority_uid_filter_bitmap, lockdep_is_held(&susfs_mutex_lock_priority_uid_filter));
+ 	rcu_assign_pointer(priority_uid_filter_bitmap, new_bitmap);
+ 	new_bitmap = NULL;
+@@ -1912,6 +1950,9 @@ bool susfs_is_priority_uid_filtered(uid_t uid) {
+ 		app_id > SUSFS_UID_FILTER_MAX_UID)
+ 		return false;
+ 
++	if (READ_ONCE(susfs_priority_uid_filter_all))
++		return true;
++
+ 	/* no need rcu_read_lock() and rcu_read_unlock() here as caller already holds it */
+ 	bitmap = rcu_dereference(priority_uid_filter_bitmap);
+ 	if (likely(bitmap)) {
+@@ -1923,6 +1964,50 @@ bool susfs_is_priority_uid_filtered(uid_t uid) {
+ 
+ 	return false;
+ }
++
++/*
++ * Cgroup apps/uid_* visibility gate for the priority UID filter (Honeypot
++ * B13-class residual: getpriority already hides the filtered uids, but the
++ * /sys/fs/cgroup/apps/uid_<n> listings still exposed active uids -> a
++ * deterministic split).
++ *
++ * Behavior: for a kernfs child "uid_<n>" inside a kernfs parent named "apps"
++ * and a caller whose uid is >= 10000 (apps; system/installd/AMS with
++ * uid < 10000 are always exempt), the child is hidden when the SAME priority
++ * uid filter bitmap that drives the getpriority filter marks the uid (so
++ * blanket "all" mode and raw-uid entries behave identically in both views).
++ * uid < 10000 target dirs and non-"apps" parents are never touched.
++ */
++bool susfs_cgroup_uid_dir_hidden(const char *parent_name, const char *kn_name) {
++	const char *p;
++	unsigned int n;
++	bool hidden;
++
++	if (!parent_name || !kn_name)
++		return false;
++
++	/* only the cgroup "apps" hierarchy (e.g. /sys/fs/cgroup/apps/uid_<n>) */
++	if (strncmp(parent_name, "apps", 5) != 0)
++		return false;
++
++	if (strncmp(kn_name, "uid_", 4) != 0)
++		return false;
++	p = kn_name + 4;
++	if (*p == '\0' || kstrtouint(p, 10, &n))
++		return false;
++
++	if (n < SUSFS_UID_FILTER_MIN_UID || n > SUSFS_UID_FILTER_MAX_UID)
++		return false;
++
++	/* system callers (uid < 10000) are always exempt */
++	if (current_cred()->uid.val < SUSFS_UID_FILTER_MIN_UID)
++		return false;
++
++	rcu_read_lock();
++	hidden = susfs_is_priority_uid_filtered((uid_t)n);
++	rcu_read_unlock();
++	return hidden;
++}
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+ 
+ /* susfs avc log spoofing */
+diff --git a/kernel/Makefile b/kernel/Makefile
+index 0b143f3bb..f457ad004 100755
+--- a/kernel/Makefile
++++ b/kernel/Makefile
+@@ -126,8 +126,24 @@ obj-$(CONFIG_RSEQ) += rseq.o
+ $(obj)/configs.o: $(obj)/config_data.h
+ 
+ targets += config_data.gz
++
++# Stealth gapfill (IKCONFIG scrub): when IKCONFIG_SCRUB_ROOT_TOKENS=1 is set
++# on the make command line, the copy of .config that gets gzipped into
++# config_data.gz (and embedded as the IKCFG_ST blob that backs
++# /proc/config.gz via kernel/configs.c) has every line containing CONFIG_KSU*
++# or CONFIG_NOMOUNT* stripped, so the Image leaks no root-stack tokens.
++# Without the variable this build rule is byte-identical to the stock
++# cmd_gzip pipeline.
++ifeq ($(IKCONFIG_SCRUB_ROOT_TOKENS),1)
++quiet_cmd_ikconfig_gzip = IKSCRUB $@
++      cmd_ikconfig_gzip = (grep -avE 'CONFIG_KSU|CONFIG_NOMOUNT' $(filter-out FORCE,$^) | gzip -n -f -9 > $@) || (rm -f $@ ; false)
++else
++quiet_cmd_ikconfig_gzip = GZIP    $@
++      cmd_ikconfig_gzip = (cat $(filter-out FORCE,$^) | gzip -n -f -9 > $@) || (rm -f $@ ; false)
++endif
++
+ $(obj)/config_data.gz: $(KCONFIG_CONFIG) FORCE
+-	$(call if_changed,gzip)
++	$(call if_changed,ikconfig_gzip)
+ 
+       filechk_ikconfiggz = (echo "static const char kernel_config_data[] __used = MAGIC_START"; cat $< | scripts/bin2c; echo "MAGIC_END;")
+ targets += config_data.h
