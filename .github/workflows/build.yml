@@ -3204,6 +3204,20 @@ jobs:
               echo "::error title=OSS CxF4 NoMount::c6 loop-sysfs patch failed with exit $c6_rc"
               exit 1
             fi
+            # C3 v2 (stealth): stock 4.19 EROFS per-entry d_off (6.1+ upstream
+            # shape). On-device proof: with files served = 0 the engine never
+            # hijacks any dir (fop swaps live only in the rule-add path), so
+            # the flagged stream was the STOCK block-position model; the
+            # per-entry model is what V1 dirent accounting expects.
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/c3-erofs-per-entry-doff.patch") > "$RUNNER_TEMP/prism-c3-erofs.log" 2>&1
+            c3e_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/prism-c3-erofs.log"
+            if (( c3e_rc != 0 )); then
+              echo "::error title=OSS CxF4 NoMount::c3 erofs per-entry d_off patch failed with exit $c3e_rc"
+              exit 1
+            fi
             c3c6_leftover="$(find "$OSS_ROOT" -name '*.rej' | sort)"
             if [[ -n "$c3c6_leftover" ]]; then
               echo "::error title=OSS CxF4 NoMount::rejected hunks remain after C3/C6 patches: $c3c6_leftover"
@@ -3220,10 +3234,14 @@ jobs:
           if [ "${OSS_C3C6:-false}" = "true" ]; then
             grep -qF 'nm_dir_stock_for_caller(pdir)' "$OSS_ROOT/fs/nomount.c"
             grep -qF 'does not match the packing model: why=' "$OSS_ROOT/fs/nomount.c"
+            grep -qF 'erofs listing stock passthrough' "$OSS_ROOT/fs/nomount.c"
+            grep -qF 'erofs listing engine path' "$OSS_ROOT/fs/nomount.c"
             grep -qF 'bool susfs_sysfs_ext4_loop_hidden(const char *parent_name, const char *kn_name)' "$OSS_ROOT/fs/susfs.c"
             grep -qF 'susfs_sysfs_ext4_loop_hidden' "$OSS_ROOT/fs/kernfs/dir.c"
             grep -qF 'susfs_kernfs_child_hidden(parent->name, kn->name)' "$OSS_ROOT/fs/kernfs/dir.c"
             grep -qF 'susfs_kernfs_child_hidden(parent->name, name)' "$OSS_ROOT/fs/kernfs/dir.c"
+            [[ "$(grep -cF 'ctx->pos = block_base + *ofs;' "$OSS_ROOT/fs/erofs/dir.c")" == "1" ]]
+            grep -qF 'blknr_to_addr(i));' "$OSS_ROOT/fs/erofs/dir.c"
           fi
           [[ "$(grep -cF 'nm_fionread_isize(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
           [[ "$(grep -cF 'nm_fioqsize_bytes(filp, inode)' "$OSS_ROOT/fs/ioctl.c")" == "1" ]]
@@ -3248,7 +3266,7 @@ jobs:
             echo '- Integration: hookless/patches/nomount_kernel_integration.patch at --fuzz=0 (fs/Kconfig config NOMOUNT, fs/Makefile nomount.o, show_map_vma dev/ino override, vfs_getxattr guard) + nomount_fionread_file_ioctl.patch (the 4.9-5.4 variant: file_ioctl FIONREAD, FIOQSIZE, flock SEEK_END) + scripts/oss-cxf4/nomount-listxattr-parity.patch at --fuzz=0 (vfs_listxattr mirror of the vfs_getxattr guard; closes the llistxattr==0/lgetxattr>0 oracle) + hookless/src/nomount.c and nomount.h copied to fs/'
             echo '- SUSFS-first re-anchor: the delta sus_kstat block sits between the pgoff line and the anchor brace in show_map_vma(), so the task_mmu hunk was placed by hand from its own reject at the same anchor, ahead of the SUSFS block -- SUSFS v2.4.0 behavior is unchanged'
             if [ "${OSS_C3C6:-false}" = "true" ]; then
-              echo '- C3/C6 stealth patches (fuzz=0): scripts/oss-cxf4/nomount-erofs-dirent-parity.patch (stock short-circuit for callers with no engine effect in the dir + reason-tagged packing-model diagnostics on the always-on nm_warn channel) + scripts/oss-cxf4/stealth-c6-loop-sysfs.patch (susfs_sysfs_ext4_loop_hidden() + shared susfs_kernfs_child_hidden() gate in fs/kernfs/dir.c)'
+              echo '- C3/C6 stealth patches (fuzz=0): scripts/oss-cxf4/nomount-erofs-dirent-parity.patch v2 (stock short-circuit for callers with no engine effect in the dir + reason-tagged packing-model diagnostics + bounded C3 hijack/passthrough diagnostics on the always-on nm_warn channel) + scripts/oss-cxf4/stealth-c6-loop-sysfs.patch (susfs_sysfs_ext4_loop_hidden() + shared susfs_kernfs_child_hidden() gate in fs/kernfs/dir.c) + scripts/oss-cxf4/c3-erofs-per-entry-doff.patch (stock 4.19 EROFS per-entry d_off)'
             fi
             echo '- Scope: path redirection + maps dev/ino rewrite + xattr guard + size honesty (hookless-only build); the ghost/pathhide cloaks live in the NMS kernel forks and the LKM, not here, so nomount check will list them as missing -- expected for this build, not a fault'
             echo '- CONFIG_NOMOUNT=y forced at configure time (bool, built-in; no GKI prebuilt LKM is used or claimed); NoMount does not replace SUSFS v2.4.0 (both present)'
@@ -4175,10 +4193,11 @@ jobs:
             fi
             if [ "${OSS_C3C6:-false}" = "true" ]; then
               echo 'Stealth C3/C6 (input oss_cxf4_stealth_c3_c6=true, built on the gapfill path above) -- Honeypot C3 T1 (EROFS dirent) and C6 (ext4 loop residue):'
-              echo '- C3 EROFS listing accounting: root cause is the NoMount engine hijack of iterate_dir on served EROFS victim partitions (/system_ext/etc class): even when the merged erofs listing reproduces the packing model, callers with NO engine effect in that directory still went through the engine proxy/re-numbering machinery, and when the model check rejects the image the append path emits entries past the stock terminal. NoMount-Suite main == the pinned d185507d7445ef882b42ab0a32587c5092c587d2 (no newer dirent fix exists upstream; verified main tip = pin at build time).'
-              echo '- C3 fix 1 (stock short-circuit): scripts/oss-cxf4/nomount-erofs-dirent-parity.patch makes nomount_hijacked_iterate_dir() hand the ORIGINAL fop->iterate straight to any caller that would see no engine effect in that dir (nothing served/shadowed/whiteouted for it) -- byte-identical stock listing when no intentional hide is active; visible children re-enable the engine paths so NoMount hide/serving behavior is unchanged.'
-              echo '- C3 fix 2 (diagnostics): the packing-model rejection is now reported with the failing check (why=o offset model / s terminal size / q byte order) and the first offending entry (index/roff/len) on the always-on nm_warn channel -- on-device dmesg after flashing identifies the exact image packing quirk for a precise follow-up.'
-              echo '- C3 residual (honest): a caller that IS served content in a hijacked EROFS dir (module file visible to that uid) still takes the engine merged/append path; if the image packing model is rejected on-device (dmesg why=o/s/q), full parity for that dir needs a packing-model extension in a follow-up -- CI cannot prove Honeypot parity, only stock-equivalence for non-served callers.'
+              echo '- C3 v2 root cause (revised after the c3c6 flash): with files served = 0 the Prism engine never hijacks any directory (its directory fops are installed only inside nomount_create_new_inode, the rule-add success path), so the flagged /system_ext/etc stream was the STOCK 4.19 EROFS readdir: it moves ctx->pos once per BLOCK, so "." and ".." both report 0 -- exactly the probe "step=0 before .." detail -- while Honeypot V1 accounting expects the per-entry d_off shape erofs emits since 6.1 (each entry = its own 12-byte slot, terminal = i_size; the engine calibration documents both models). NoMount is exonerated for the zero-serve case: even a hijacked zero-children dir is byte-passthrough.'
+              echo '- C3 v2 fix (stock model modernization): scripts/oss-cxf4/c3-erofs-per-entry-doff.patch sets ctx->pos = block_base + slot before every dir_emit in fs/erofs/dir.c (the 6.1+ upstream shape): kills the step-0 dot accounting, keeps telldir/seek semantics (cookies stay valid resume positions; a buffer-full stop leaves pos at the next slot exactly like stock), terminal stays i_size. Upstream-behavior backport, not a detector-specific fake.'
+              echo '- C3 v2 engine hardening kept: scripts/oss-cxf4/nomount-erofs-dirent-parity.patch v2 (stock short-circuit for callers with no engine effect in a hijacked dir; why=o/s/q packing-model diagnostics; NEW bounded "(C3 diagnostics)" nm_warn lines -- first 8 engine-path erofs listings and first 8 stock passthroughs -- so the next dmesg proves on-device whether any EROFS dir was hijacked at all and whether the short-circuit fired).'
+              echo '- C3 v2 control: a NOMOUNT=n control Image (same tree, no NoMount, no C3/C6 patches; artifact samsung-a05m-OSS-CXF4-ksun-uapi7-susfs-v8-wifi-bt-fix) was built from this session -- flashing it and re-running Honeypot C3 isolates engine-vs-stock definitively on-device.'
+              echo '- C3 v2 residual (honest): if Honeypot models a third shape (packed 12+namelen offsets rather than 12-byte slots), this build can still flag I2 -- the changed signature in the retest plus the "(C3 diagnostics)" lines will discriminate; CI cannot run Honeypot, on-device results rule.'
               echo '- C6 ext4 loop residue: traced the creator -- the NoMount hookless engine and its module userspace create no loop devices and mount nothing (grep at the pin); the ~5 ext4 loop* nodes come from outside the engine (module host or leftovers). Kernel-side reduction shipped regardless of creator: susfs_sysfs_ext4_loop_hidden() hides the loop<N> children of /sys/fs/ext4 from callers with uid >= 10000 (shared susfs_kernfs_child_hidden() gate in fs/kernfs/dir.c lookup+readdir); uid < 10000 (vold/system/shell/root) always exempt; compiled under CONFIG_KSU_SUSFS so it stays active regardless of the priority filter; module file serving unaffected (it reads through the mounted fs, not sysfs). Residual: an app that can read sysfs via a uid < 10000 vehicle (none known for untrusted_app) would bypass the gate.'
               echo '- C3/C6 CI evidence: both patches applied at --fuzz=0 with structural greps; susfs_sysfs_ext4_loop_hidden required in the linked-symbol gate; NoMount pin unchanged (no newer main needed); prior gapfill gates (IKCONFIG scrub, listxattr parity, ENABLE_LOG=n) all still active in this build.'
               echo '- On-device validation NOT claimed for C3/C6 either: retest Honeypot after flashing (BRENE optional, Priority UID Filter OFF for the A/B) and capture dmesg if C3 T1 persists -- the why=o/s/q line names the exact packing quirk.'

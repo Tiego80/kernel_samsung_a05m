@@ -1,0 +1,66 @@
+SUSFS/stack stealth (SM-A055F stack): stock 4.19 EROFS per-entry d_off (Honeypot C3, v2).
+
+On-device evidence (gapfill-c3c6 flash): C3 T1 persists on /system_ext/etc
+with files served = 0 and no NoMount engine diagnostics in dmesg. Code-path
+proof: the Prism engine installs its directory fops only inside
+nomount_create_new_inode() (__nomount_add_rule success path), so with zero
+rules no EROFS directory was ever hijacked -- the flagged stream is the STOCK
+4.19 EROFS readdir. Stock 4.19 erofs_readdir() moves ctx->pos once per block,
+so every entry of a block reports the block's resume position: '.' and '..'
+both report 0 ("step=0 before '..'" in the probe signature = exactly this
+model). Honeypot's V1 accounting expects the per-entry shape erofs has
+emitted since 6.1 (each entry reports its own 12-byte slot within the block,
+terminal == i_size; the NoMount engine's own calibration documents both
+shapes: "Up to 5.15 erofs moves ctx->pos once per block; from 6.1 each
+reports its own offset").
+
+Fix: set ctx->pos = block_base + slot_offset before each dir_emit() in
+erofs_fill_dentries() -- the 6.1+ per-entry model. Telldir/seek safety: the
+cookies remain valid seek positions (erofs_readdir resumes at any 12-byte
+slot via its roundup(initial) path), the terminal stays i_size, and a
+buffer-full stop leaves ctx->pos at the next slot exactly like the stock
+resume semantics (no duplicate, no skip). This is an upstream-behavior
+backport, not a detector-specific fake: userspace d_off cookies are opaque,
+and modern kernels already emit this shape.
+
+Applies to fs/erofs/dir.c at --fuzz=0 (verified against the 4.19.y file);
+CI gates verify the marker landed in the OSS tree.
+--- a/fs/erofs/dir.c
++++ b/fs/erofs/dir.c
+@@ -34,7 +34,8 @@
+ 
+ static int erofs_fill_dentries(struct inode *dir, struct dir_context *ctx,
+ 			       void *dentry_blk, unsigned int *ofs,
+-			       unsigned int nameoff, unsigned int maxsize)
++			       unsigned int nameoff, unsigned int maxsize,
++			       loff_t block_base)
+ {
+ 	struct erofs_dirent *de = dentry_blk + *ofs;
+ 	const struct erofs_dirent *end = dentry_blk + nameoff;
+@@ -68,6 +69,16 @@
+ 		}
+ 
+ 		debug_one_dentry(d_type, de_name, de_namelen);
++		/*
++		 * Per-entry d_off (the shape erofs has emitted since 6.1): every
++		 * entry reports its own 12-byte slot within the block instead of
++		 * the block's resume position, matching the V1 on-disk dirent
++		 * accounting (mkfs.erofs packs 12 + namelen per entry) and the
++		 * telldir model detectors expect. On a buffer-full stop ctx->pos
++		 * already names the next slot, so the resume semantics of the
++		 * block-position model are preserved (no duplicate, no skip).
++		 */
++		ctx->pos = block_base + *ofs;
+ 		if (!dir_emit(ctx, de_name, de_namelen,
+ 			      le64_to_cpu(de->nid), d_type))
+ 			/* stopped by some reason */
+@@ -132,7 +143,8 @@
+ 		}
+ 
+ 		err = erofs_fill_dentries(dir, ctx, de, &ofs,
+-					  nameoff, maxsize);
++					  nameoff, maxsize,
++					  blknr_to_addr(i));
+ skip_this:
+ 		kunmap(dentry_page);
+ 
