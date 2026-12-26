@@ -1,0 +1,29 @@
+diff --git a/fs/proc/inode.c b/fs/proc/inode.c
+index 96caf7a67..7d542cd6e 100755
+--- a/fs/proc/inode.c
++++ b/fs/proc/inode.c
+@@ -467,6 +467,24 @@ struct inode *proc_get_inode(struct super_block *sb, struct proc_dir_entry *de)
+ 			inode->i_uid = de->uid;
+ 			inode->i_gid = de->gid;
+ 		}
++#ifdef CONFIG_KSU_SUSFS_SPOOF_UNAME
++		/*
++		 * uname(2)//proc/version stealth gapfill, app-readability half:
++		 * vendor sepolicy on this device class denies untrusted_app reads
++		 * of the genfscon-labeled /proc/version (Termux: Permission
++		 * denied; Arundhara scores the empty read as "/proc/version
++		 * hidden"). DAC was never the problem (proc_create_reg defaults
++		 * mode-0 entries to S_IFREG|S_IRUGO). The content is already
++		 * stock-parity via susfs_spoof_uname(); mark the inode
++		 * fs-internal so LSM permission checks early-return for it
++		 * (inode_has_perm() IS_PRIVATE shortcut) and app uids read the
++		 * banner. Read-only info node: no sepolicy change, no DAC mode
++		 * change, no other proc node affected.
++		 */
++		if (de->parent == &proc_root && de->name &&
++		    !strcmp(de->name, "version"))
++			inode->i_flags |= S_PRIVATE;
++#endif /* CONFIG_KSU_SUSFS_SPOOF_UNAME */
+ 		if (de->size)
+ 			inode->i_size = de->size;
+ 		if (de->nlink)

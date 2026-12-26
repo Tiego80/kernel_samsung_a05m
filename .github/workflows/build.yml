@@ -63,13 +63,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_arundhara_nomount140:
+        description: "Arundhara residual rebuild on the full production chain: NoMount-Suite Prism pin bump d185507 -> 2c40e31 (tag v1.4.0, engine 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip), KSUN isolated-process umount gate (isolatedProcess probes 99000-99999 get the module umount + susfs umounted-app scoping; Arundhara Mount Namespace hits=ksu root cause) and /proc/version app-readability (S_PRIVATE inode bypass of the vendor-sepolicy proc:file deny; content stays the stock-parity susfs spoof banner). Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1275,7 +1280,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1376,6 +1381,7 @@ jobs:
           OSS_KSUN_UAPI7_INPUT: ${{ inputs.oss_cxf4_ksun_uapi7 }}
           OSS_GAPFILL_INPUT: ${{ inputs.oss_cxf4_stealth_gapfill }}
           OSS_C3C6_INPUT: ${{ inputs.oss_cxf4_stealth_c3_c6 }}
+          OSS_ARUNDHARA_INPUT: ${{ inputs.oss_cxf4_arundhara_nomount140 }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1387,6 +1393,7 @@ jobs:
           echo "OSS_KSUN_UAPI7=$OSS_KSUN_UAPI7_INPUT" >> "$GITHUB_ENV"
           echo "OSS_GAPFILL=$OSS_GAPFILL_INPUT" >> "$GITHUB_ENV"
           echo "OSS_C3C6=$OSS_C3C6_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_ARUNDHARA=$OSS_ARUNDHARA_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1403,6 +1410,16 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_ARUNDHARA_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ] || [ "$OSS_C3C6_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 arundhara::oss_cxf4_arundhara_nomount140 requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true, oss_cxf4_stealth_gapfill=true and oss_cxf4_stealth_c3_c6=true (full production chain)"
+              exit 1
+            fi
+            if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 arundhara::oss_cxf4_arundhara_nomount140 must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1411,7 +1428,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -3056,10 +3073,14 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           export SUITE_DIR="$RUNNER_TEMP/nomount-suite"
           echo "SUITE_DIR=$SUITE_DIR" >> "$GITHUB_ENV"
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+            expect_sha="2c40e31006932090a2d8b79abb8717ad0c1a7cfa"
+          else
+            expect_sha="d185507d7445ef882b42ab0a32587c5092c587d2"
+          fi
           git clone --filter=blob:none https://github.com/Bouteillepleine/NoMount-Suite "$SUITE_DIR"
-          git -C "$SUITE_DIR" checkout --detach d185507d7445ef882b42ab0a32587c5092c587d2
+          git -C "$SUITE_DIR" checkout --detach "$expect_sha"
           pin_sha="$(git -C "$SUITE_DIR" rev-parse HEAD)"
-          expect_sha="d185507d7445ef882b42ab0a32587c5092c587d2"
           if [[ "$pin_sha" != "$expect_sha" ]]; then
             echo "::error title=OSS CxF4 NoMount::NoMount-Suite pin mismatch: got $pin_sha want $expect_sha"
             exit 1
@@ -3070,6 +3091,10 @@ jobs:
               exit 1
             fi
           done
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
+            echo "::error title=OSS CxF4 NoMount::v1.4.0 engine version assert failed (want NM_MODULE_VERSION \"1.36.17\")"
+            exit 1
+          fi
           # Single-engine policy: nothing from any other metamodule may be in the tree.
           if [[ -e "$OSS_ROOT/fs/nomount" ]]; then
             echo "::error title=OSS CxF4 NoMount::pre-existing fs/nomount directory (maxsteeel layout); only one metamodule engine may ship"
@@ -3167,6 +3192,40 @@ jobs:
           if (( lxa_rc != 0 )); then
             echo "::error title=OSS CxF4 NoMount::listxattr parity patch failed with exit $lxa_rc"
             exit 1
+          fi
+          # 4/4 Arundhara residuals (flag-gated): /proc/version app-readability.
+          # DAC was never the problem (proc_create_reg defaults mode-0 entries to
+          # S_IFREG|S_IRUGO); vendor sepolicy denies untrusted_app reads of the
+          # genfscon-labeled node. The patch marks that one inode S_PRIVATE under
+          # CONFIG_KSU_SUSFS_SPOOF_UNAME so LSM permission checks early-return;
+          # content stays the stock-parity susfs spoof banner. The isolated
+          # umount gate rides the edited scripts/kernelsu/0002 uapi7 patch
+          # (overlayed into OSS_ROOT before setup-kernelsu.sh runs).
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/proc-version-app-readability.patch") > "$RUNNER_TEMP/procver-readability.log" 2>&1
+            pv_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/procver-readability.log"
+            if (( pv_rc != 0 )); then
+              echo "::error title=OSS CxF4 arundhara::proc-version readability patch failed with exit $pv_rc"
+              exit 1
+            fi
+            if ! grep -q 'S_PRIVATE' "$OSS_ROOT/fs/proc/inode.c" || ! grep -q 'CONFIG_KSU_SUSFS_SPOOF_UNAME' "$OSS_ROOT/fs/proc/inode.c"; then
+              echo "::error title=OSS CxF4 arundhara::/proc/version S_PRIVATE readability gate missing from fs/proc/inode.c"
+              exit 1
+            fi
+            if ! grep -q 'is_isolated_process(new_uid)' "$KSUN_DIR/kernel/hook/setuid_hook.c"; then
+              echo "::error title=OSS CxF4 arundhara::isolated umount gate missing from KSUN kernel/hook/setuid_hook.c (edited 0002 uapi7 patch)"
+              exit 1
+            fi
+            {
+              echo
+              echo '## Arundhara residual gates'
+              echo
+              echo '- /proc/version: S_PRIVATE readability gate present in fs/proc/inode.c (patch --fuzz=0).'
+              echo '- KSUN isolated umount gate: is_isolated_process(new_uid) present in kernel/hook/setuid_hook.c after the edited 0002 uapi7 patch.'
+            } >> "$report"
           fi
           leftover_rej="$(find "$OSS_ROOT" -name '*.rej' | sort)"
           if [[ -n "$leftover_rej" ]]; then
@@ -4026,6 +4085,9 @@ jobs:
             if ! grep -Eq '[[:space:]]nomount_init$' "$OUT/vmlinux.symbols"; then
               fail_oss 'nomount_init not linked into vmlinux (NoMount built-in missing).'
             fi
+            if [ "${OSS_ARUNDHARA:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
+              fail_oss 'NoMount engine must be 1.36.17 (Suite v1.4.0) for the arundhara build.'
+            fi
             {
               echo '- NoMount gate passed: CONFIG_NOMOUNT=y; nomount_init linked into vmlinux; single metamodule engine (no Magic Mount/ZeroMount sources in tree); SUSFS v2.4.0 + hide-v8 gates above still apply.'
             } >> "$report"
@@ -4122,6 +4184,10 @@ jobs:
             artifact_name="$artifact_name-c3c6"
             zip_name="$zip_name-c3c6"
           fi
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+            artifact_name="$artifact_name-nomount-v1.4.0-isolated-umount-procver"
+            zip_name="$zip_name-nomount-v1.4.0-isolated-umount-procver"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4203,8 +4269,26 @@ jobs:
               echo '- On-device validation NOT claimed for C3/C6 either: retest Honeypot after flashing (BRENE optional, Priority UID Filter OFF for the A/B) and capture dmesg if C3 T1 persists -- the why=o/s/q line names the exact packing quirk.'
             fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-              echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ d185507d7445ef882b42ab0a32587c5092c587d2, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.15; pin bumped from 74d6c202280ac49a717553ef31c750741f21a1f5, +45 commits of detection-leak fixes); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
-              echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.3.222.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the release zip performs no hard engine-label check for the in-tree hookless engine (the label pairing gate applies only to the GKI LKM loader), and engine 1.36.15 >= the 1.36.14 threshold that release documents; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
+              if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+                echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 2c40e31006932090a2d8b79abb8717ad0c1a7cfa = tag v1.4.0, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.17; pin bumped from d185507d7445ef882b42ab0a32587c5092c587d2 / engine 1.36.15: folders/removed files/cached opens stock behavior, font visibility for hidden apps, overlay partition isolation); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed; CI asserts engine 1.36.17 so the Image is NOT older than the v1.4.0 Suite'
+                echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.4.0.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0, NOT the older 00_NoMount-Module-v1.3.222.zip) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the Suite warns if the kernel engine is older than the Suite, and this Image is 1.36.17 so the pairing holds; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
+              else
+                echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ d185507d7445ef882b42ab0a32587c5092c587d2, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.15; pin bumped from 74d6c202280ac49a717553ef31c750741f21a1f5, +45 commits of detection-leak fixes); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed'
+                echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.3.222.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the release zip performs no hard engine-label check for the in-tree hookless engine (the label pairing gate applies only to the GKI LKM loader), and engine 1.36.15 >= the 1.36.14 threshold that release documents; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
+              fi
+            fi
+            if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+              echo 'Arundhara residuals shipped (com.arundharamods.detector v1.0.6 baseline 31/100 FLAGGED; userspace alone did NOT clear the two ERRORs):'
+              echo '- Mount Namespace ERROR fix (kernel): KSUN 0002 uapi7 integration patch setresuid gate extended with is_isolated_process(new_uid) next to is_appuid+ksu_uid_should_umount: isolated uids 99000-99999 (Arundhara IsolatedProbeService, WebView sandbox) now get the module umount pass AND susfs_set_current_proc_umounted() scoping in their own namespace, so isolated /proc/self/mountinfo must no longer contain /adb|ksu|kernelsu|susfs|brene|zygisk tokens. Mirrors KSUN kernel_umount.c:144-150 at pin aff55cb1 (upstream already bypasses both gates for isolated) and inforcqb/susfs4ksu-lkm PR #134 semantics. WEBVIEW_ZYGOTE_UID (1053) early-return intentionally preserved (webview zygote stays in the global namespace); the is_zygote(current_cred()) parent guard inside ksu_handle_umount is untouched (isolated procs fork from zygote/app_zygote, su-apps in the global ns are still skipped).'
+              echo '- /proc/version policy (kernel): app-uid EACCES was vendor sepolicy on the genfscon-labeled node (Termux without root: Permission denied; with su: readable; DAC was already 0444 via the proc_create_reg S_IRUGO default -- no sus_path/proc restriction exists in our patches). Fix: fs/proc/inode.c proc_get_inode marks the root-owned "version" inode S_PRIVATE under CONFIG_KSU_SUSFS_SPOOF_UNAME -- LSM permission checks early-return for private inodes (inode_has_perm IS_PRIVATE shortcut), so app uids read the banner like stock-era kernels; no sepolicy/DAC/other-node change. Content = the stock-parity susfs spoof banner (uname(2)//proc/version parity gapfill), suspicious-token-free (no ksu/susfs/custom/dirty substrings).'
+              echo '- HONEST residual (Kernel WARN): Arundhara "Kernel, SELinux & vbmeta" may stay WARN (+24, "non-OEM kernel builder"): clearing it needs an OEM marker substring (samsung/android-build/abfarm/miui/...) inside the readable banner; none was added because stock A055F banner ground truth was not established this session -- do NOT invent fake OEM strings (breaks Duck/Honeypot uname parity). vbmeta digest untouched on purpose (Phase-2 display-only; Phase 3 RoT already TrickyStore-green).'
+              echo '- Settings Integrity userspace checklist (NO kernel change needed; blank Secure keys come from a settings rewrite, not the Image):'
+              echo '  (1) Diagnose first: adb shell settings get secure enabled_input_methods ; adb shell settings get secure default_input_method ; adb shell settings get secure enabled_accessibility_services -- shell uid sees the REAL values: NON-blank in adb means an app-side rewrite targets the detector; blank in adb too means the real DB value is blank (IME/OEM issue, not a hider).'
+              echo '  (2) HMA-OSS audit: per-app config for com.arundharamods.detector (Enable hide OFF removes ALL hooks for it) AND Bulk Config Wizard groups containing detector apps AND every Settings Template (templates override presets) AND per-app "Using X settings presets" -- uncheck Input method + Accessibility presets for every detector-class app; then reboot (or force-stop system_server on the LSPosed variant) so the config reload propagates.'
+              echo '  (3) Other modules: audit SettingsFirewall-class apps, IME/accessibility-hiding Xposed modules and privacy tools in LSPosed scope; BRENE only drives SUSFS kernel features (sus_mount/sus_path/priority filter/uname spoof) and does NOT rewrite Settings.Secure; TrickyStore/Zygisk Next do not touch Secure settings.'
+              echo '  (4) Accept: re-run Arundhara Phase 1 after each change; Settings Integrity turns OK when IME live=2 matches non-blank Settings.Secure (v1.0.6 checks blank-vs-non-blank, not counts).'
+              echo '- Regression bar after flashing (revalidate on device, NOT claimed by CI): Honeypot v2.4.9 full CLEAN (isolated umount also scopes sus_path to isolated pools -- re-run the isolated anchors), Duck (hide-v8/SELinux path + uname(2)//proc/version parity unchanged, banner content identical to prior builds), camera / Wi-Fi / BT / flashlight OK, TrickyStore attestation green. Isolated-pool hiding also stays covered by the NoMount engine (NM_HIDE_APPZYGOTE|NM_HIDE_ISOLATED default).'
+              echo '- On-device validation NOT claimed: Arundhara/Honeypot/Duck results are unverified until the user flashes this Image and reports back; CI evidence covers patch application (fuzz=0), structural gates, and symbol linkage only.'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"

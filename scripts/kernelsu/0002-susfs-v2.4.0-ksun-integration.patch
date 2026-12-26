@@ -126,7 +126,7 @@ index 097ed56f..99e69728 100644
  int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
  {
      // we rely on the fact that zygote always call setresuid(3) with same uids
-@@ -54,6 +67,14 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
+@@ -54,6 +67,19 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)
          return 0;
      }
  
@@ -134,7 +134,12 @@ index 097ed56f..99e69728 100644
 +    if (unlikely(new_uid == WEBVIEW_ZYGOTE_UID))
 +        return 0;
 +
-+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)))
++    /* Isolated pools (99000-99999) mirror KSUN kernel_umount.c at this pin:
++     * is_isolated_process() bypasses the app-uid/should-umount gates there,
++     * so isolatedProcess probes and WebView-sandbox children get the module
++     * umount + susfs umounted-app scoping; WEBVIEW_ZYGOTE stays excluded. */
++    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)) ||
++        likely(is_isolated_process(new_uid)))
 +        goto do_umount;
 +#endif
 +
