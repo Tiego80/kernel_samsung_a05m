@@ -4119,9 +4119,9 @@ jobs:
             if ! grep -Eq '[[:space:]]ksu_handle_umount$' "$OUT/vmlinux.symbols" 2>/dev/null; then
               fail_oss 'ksu_handle_umount not linked into vmlinux (isolated umount path cannot run).'
             fi
-            if ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/kernel/hook/setuid_hook.c" || \
-               ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/kernel/feature/kernel_umount.c" || \
-               ! grep -qF 'current->nsproxy->mnt_ns != &init_nsproxy' "$OSS_ROOT/drivers/kernelsu/kernel/feature/kernel_umount.c"; then
+            if ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/hook/setuid_hook.c" || \
+               ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/feature/kernel_umount.c" || \
+               ! grep -qF 'current->nsproxy->mnt_ns != &init_nsproxy' "$OSS_ROOT/drivers/kernelsu/feature/kernel_umount.c"; then
               fail_oss 'isolated umount fix missing from the linked KSUN tree (setuid_hook gate and/or kernel_umount app_zygote-guard relaxation).'
             fi
             banner_strings="$(strings "$OUT/vmlinux" 2>/dev/null | grep -E 'Linux version 4\.19\.' | head -n 3 || true)"
