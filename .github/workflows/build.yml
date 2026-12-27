@@ -68,13 +68,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_banner_noat:
+        description: "Banner-only Duck fix on the full production chain: replaces the user@host separator in linux_banner/linux_proc_banner with a space so app-visible /proc/version (S_PRIVATE-readable) contains ZERO @ characters (Duck 'maintainer-style @ mentions' expected cleared) while keeping the android-build abfarm identity tokens (Arundhara builder WARN stays cleared). KBUILD_BUILD_USER/HOST unchanged; SUSFS spoof path, umount gates, NoMount pin, connectivity, SUSFS feature set untouched. Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1280,7 +1285,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1381,6 +1386,7 @@ jobs:
           OSS_GAPFILL_INPUT: ${{ inputs.oss_cxf4_stealth_gapfill }}
           OSS_C3C6_INPUT: ${{ inputs.oss_cxf4_stealth_c3_c6 }}
           OSS_ARUNDHARA_INPUT: ${{ inputs.oss_cxf4_arundhara_nomount140 }}
+          OSS_BANNER_NOAT_INPUT: ${{ inputs.oss_cxf4_banner_noat }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1393,6 +1399,7 @@ jobs:
           echo "OSS_GAPFILL=$OSS_GAPFILL_INPUT" >> "$GITHUB_ENV"
           echo "OSS_C3C6=$OSS_C3C6_INPUT" >> "$GITHUB_ENV"
           echo "OSS_ARUNDHARA=$OSS_ARUNDHARA_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_BANNER_NOAT=$OSS_BANNER_NOAT_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1419,6 +1426,16 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_BANNER_NOAT_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ] || [ "$OSS_C3C6_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 banner-noat::oss_cxf4_banner_noat requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true, oss_cxf4_stealth_gapfill=true and oss_cxf4_stealth_c3_c6=true (full production chain)"
+              exit 1
+            fi
+            if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 banner-noat::oss_cxf4_banner_noat must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1427,7 +1444,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -3225,6 +3242,33 @@ jobs:
               echo '- KSUN isolated umount gate: is_isolated_process(new_uid) present in kernel/hook/setuid_hook.c after the edited 0002 uapi7 patch.'
             } >> "$report"
           fi
+          # Banner-noat (flag-gated): swap the user@host separator in
+          # linux_banner/linux_proc_banner for a space so app-visible
+          # /proc/version carries ZERO @ characters. KBUILD_BUILD_USER/HOST
+          # still supply android-build/abfarm (Arundhara builder marker); the
+          # SUSFS spoof path only substitutes sysname/release/version and
+          # cannot touch this literal, so the separator must be patched.
+          if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/banner-noat.patch") > "$RUNNER_TEMP/banner-noat.log" 2>&1
+            bn_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/banner-noat.log"
+            if (( bn_rc != 0 )); then
+              echo "::error title=OSS CxF4 banner-noat::banner-noat patch failed with exit $bn_rc"
+              exit 1
+            fi
+            if grep -qF 'LINUX_COMPILE_BY "@"' "$OSS_ROOT/init/version.c" || ! grep -qF 'LINUX_COMPILE_BY " "' "$OSS_ROOT/init/version.c"; then
+              echo "::error title=OSS CxF4 banner-noat::init/version.c banner separator still user@host after the patch"
+              exit 1
+            fi
+            {
+              echo
+              echo '## Banner-noat gates'
+              echo
+              echo '- init/version.c: linux_banner + linux_proc_banner separators patched user@host -> user host at --fuzz=0; no LINUX_COMPILE_BY "@" literal remains.'
+            } >> "$report"
+          fi
           leftover_rej="$(find "$OSS_ROOT" -name '*.rej' | sort)"
           if [[ -n "$leftover_rej" ]]; then
             echo "::error title=OSS CxF4 NoMount::rejected hunks remain after both patches: $leftover_rej"
@@ -4125,14 +4169,29 @@ jobs:
               fail_oss 'isolated umount fix missing from the linked KSUN tree (setuid_hook gate and/or kernel_umount app_zygote-guard relaxation).'
             fi
             banner_strings="$(strings "$OUT/vmlinux" 2>/dev/null | grep -E 'Linux version 4\.19\.' | head -n 3 || true)"
-            if ! printf '%s\n' "$banner_strings" | grep -q 'android-build@abfarm'; then
-              fail_oss 'compiled banner does not carry the neutral android-build@abfarm builder identity (KBUILD_BUILD_USER/HOST not applied?).'
+            if ! printf '%s\n' "$banner_strings" | grep -q 'android-build' || ! printf '%s\n' "$banner_strings" | grep -q 'abfarm'; then
+              fail_oss 'compiled banner does not carry the neutral android-build + abfarm builder identity (KBUILD_BUILD_USER/HOST not applied?).'
             fi
             if printf '%s\n' "$banner_strings" | grep -Eq '@ip-|runner@'; then
               fail_oss 'compiled banner leaks CI runner identity (@ip-/runner@) -- banner identity policy violated.'
             fi
             {
-              echo '- Arundhara identity/mount gates passed: ksu_handle_umount linked; isolated setuid gate + kernel_umount app_zygote-guard relaxation present in the linked KSUN tree (drivers/kernelsu); compiled banner carries android-build@abfarm with no @ip-/runner@ identity.'
+              echo '- Arundhara identity/mount gates passed: ksu_handle_umount linked; isolated setuid gate + kernel_umount app_zygote-guard relaxation present in the linked KSUN tree (drivers/kernelsu); compiled banner carries android-build + abfarm with no @ip-/runner@ identity.'
+            } >> "$report"
+          fi
+          if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+            banner_strings="$(strings "$OUT/vmlinux" 2>/dev/null | grep -E 'Linux version 4\.19\.' | head -n 3 || true)"
+            if printf '%s\n' "$banner_strings" | grep -q '@'; then
+              fail_oss 'compiled banner still contains an @ character (banner-noat patch not effective in the built Image).'
+            fi
+            if printf '%s\n' "$banner_strings" | grep -Eq 'runner|ip-10-'; then
+              fail_oss 'compiled banner leaks CI runner identity (runner/ip-10-) -- banner identity policy violated.'
+            fi
+            if ! printf '%s\n' "$banner_strings" | grep -q 'android-build' || ! printf '%s\n' "$banner_strings" | grep -q 'abfarm'; then
+              fail_oss 'compiled banner lost the android-build + abfarm identity tokens with banner-noat applied.'
+            fi
+            {
+              echo '- Banner-noat gate passed: built vmlinux banner strings contain ZERO @ characters, no runner/ip-10- identity, android-build + abfarm tokens intact.'
             } >> "$report"
           fi
 
@@ -4231,6 +4290,10 @@ jobs:
             artifact_name="$artifact_name-wifi-bt-nomount-v1.4.0-isolated-umount-procver-cleanbanner"
             zip_name="$zip_name-wifi-bt-nomount-v1.4.0-isolated-umount-procver-cleanbanner"
           fi
+          if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+            artifact_name="$artifact_name-banner-noat"
+            zip_name="$zip_name-banner-noat"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4326,7 +4389,8 @@ jobs:
               echo '- Isolated umount diagnostics (if hits=ksu STILL persists after this Image): dmesg | grep -E "on_module_mounted|handle umount|ignore non zygote child" -- "on_module_mounted!" missing = the EVENT_MODULE_MOUNTED never fired (umount registry empty; mounts not registered -- third-party module self-mounts are invisible to kernel_umount by construction, tiann/KernelSU issue #4028); "handle umount for uid: 99xxx" present but lines persist = the 8 lines are NOT registered try-umount targets; then identify the exact lines (su shell: cat /proc/1/mountinfo | grep -i ksu) and use the BRENE susfs add_sus_mount + hide_sus_mnts_for_non_su_procs route as a device-side fallback (record-hiding: leaf binds orphan-safe; do NOT hide /data itself -- parent-omission bug class susfs4ksu-for-lkm issue #167; re-validate Honeypot + Duck after).'
               echo '- /proc/version policy (kernel): app-uid EACCES was vendor sepolicy on the genfscon-labeled node (Termux without root: Permission denied; with su: readable; DAC was already 0444 via the proc_create_reg S_IRUGO default -- no sus_path/proc restriction exists in our patches). Fix: fs/proc/inode.c proc_get_inode marks the root-owned "version" inode S_PRIVATE under CONFIG_KSU_SUSFS_SPOOF_UNAME -- LSM permission checks early-return for private inodes (inode_has_perm IS_PRIVATE shortcut), so app uids read the banner like stock-era kernels; no sepolicy/DAC/other-node change. Content = the stock-parity susfs spoof banner (uname(2)//proc/version parity gapfill), suspicious-token-free (no ksu/susfs/custom/dirty substrings).'
               echo '- Banner identity policy (kernel): the compiled banner never embeds CI runner identity -- KBUILD_BUILD_USER=android-build, KBUILD_BUILD_HOST=abfarm are set for the whole oss_cxf4 build (compile.h feeds LINUX_COMPILE_BY/HOST into linux_banner AND linux_proc_banner; release/version content untouched, SUSFS spoof path unaffected, Honeypot/Duck uname parity unchanged). android-build@abfarm is the AOSP build-farm identity -- truthful for this Image (AOSP Android clang r383902 toolchain), not a vendor-brand claim. CI asserts the built vmlinux banner carries android-build@abfarm and NO @ip-/runner@ identity. Duck "maintainer-style @ mentions (@ip)" and Arundhara "non-OEM kernel builder" are both expected to clear with this identity; on-device verification pending (app-UID readability itself is confirmed working -- your Arundhara log now shows the banner text).'
-              echo '- HONEST residual (Kernel WARN): expected to CLEAR via the android-build@abfarm marker (Arundhara official_builder_proc accepts android-build/abfarm substrings in the readable banner) -- this is an AOSP-identity claim, not a Samsung one, and no fake vendor string was added. If a future Arundhara release tightens to samsung-only markers, the WARN returns -- accept it rather than faking vendor identity. vbmeta digest untouched on purpose (Phase-2 display-only; Phase 3 RoT already TrickyStore-green).'
+              echo '- HONEST residual (Kernel WARN): expected to CLEAR via the android-build + abfarm identity tokens (Arundhara official_builder_proc accepts android-build/abfarm substrings in the readable banner) -- this is an AOSP-identity claim, not a Samsung one, and no fake vendor string was added. If a future Arundhara release tightens to samsung-only markers, the WARN returns -- accept it rather than faking vendor identity. vbmeta digest untouched on purpose (Phase-2 display-only; Phase 3 RoT already TrickyStore-green).'
+              echo '- Arundhara Mount hits=ksu residual (NON-GOAL, do not chase): the remaining hits=ksu token is a FALSE POSITIVE -- the substring "ksu" occurs inside the stock kernel string journal_checksum (and similar stock texts) that rides every mountinfo line; umount/record-hiding cannot remove stock strings and must not be attempted further. umount, NoMount, and connectivity stay untouched this build.'
               echo '- Settings Integrity userspace checklist (NO kernel change needed; blank Secure keys come from a settings rewrite, not the Image):'
               echo '  (1) Diagnose first: adb shell settings get secure enabled_input_methods ; adb shell settings get secure default_input_method ; adb shell settings get secure enabled_accessibility_services -- shell uid sees the REAL values: NON-blank in adb means an app-side rewrite targets the detector; blank in adb too means the real DB value is blank (IME/OEM issue, not a hider).'
               echo '  (2) HMA-OSS audit: per-app config for com.arundharamods.detector (Enable hide OFF removes ALL hooks for it) AND Bulk Config Wizard groups containing detector apps AND every Settings Template (templates override presets) AND per-app "Using X settings presets" -- uncheck Input method + Accessibility presets for every detector-class app; then reboot (or force-stop system_server on the LSPosed variant) so the config reload propagates.'
@@ -4334,6 +4398,9 @@ jobs:
               echo '  (4) Accept: re-run Arundhara Phase 1 after each change; Settings Integrity turns OK when IME live=2 matches non-blank Settings.Secure (v1.0.6 checks blank-vs-non-blank, not counts).'
               echo '- Regression bar after flashing (revalidate on device, NOT claimed by CI): Honeypot v2.4.9 full CLEAN (isolated umount also scopes sus_path to isolated pools -- re-run the isolated anchors), Duck (hide-v8/SELinux path + uname(2)//proc/version parity unchanged, banner content identical to prior builds), camera / Wi-Fi / BT / flashlight OK, TrickyStore attestation green. Isolated-pool hiding also stays covered by the NoMount engine (NM_HIDE_APPZYGOTE|NM_HIDE_ISOLATED default).'
               echo '- On-device validation NOT claimed: Arundhara/Honeypot/Duck results are unverified until the user flashes this Image and reports back; CI evidence covers patch application (fuzz=0), structural gates, and symbol linkage only.'
+            fi
+            if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+              echo 'Banner-noat (Duck @mention fix): linux_banner + linux_proc_banner in init/version.c carry the builder identity WITHOUT an @ separator -- the app-visible /proc/version (readable via the S_PRIVATE gate) reads "Linux version 4.19.191 (android-build abfarm) (Android ... clang ...) <UTS_VERSION>" with ZERO @ characters anywhere in the string; uname(2) release/version and the SUSFS spoof path are unchanged (spoof never touched this literal anyway). CI asserts the built vmlinux banner strings have no @, no runner/ip-10- identity, and keep the android-build + abfarm tokens (Arundhara builder WARN stays cleared). Duck "Kernel identity contains maintainer-style @ mentions" is expected to CLEAR with this Image. Nothing else changed: umount gates, NoMount v1.4.0 / engine 1.36.17 (userspace zip 00_NoMount-Module-v1.4.0.zip), G85 connectivity + CXF4 overlay (always on, CI-gated), SUSFS feature set, Settings policy (userspace-only checklist above), ro.boot.vbmeta.digest untouched.'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
