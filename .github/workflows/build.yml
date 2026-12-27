@@ -2011,7 +2011,7 @@ jobs:
             sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
-            sed -i "0,/SUSFS_PATCH_SHA=\"f1979594b06a0daab5005555eac9e41cb39ebcb87aac63c99cbc0db6bc9aaa83\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
             grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 thin::thin checksum re-pin failed"; exit 1; }
             echo "Thin baseline: isolated hunks stripped, setup checksum re-pinned to $newsha"
           fi
@@ -2036,7 +2036,7 @@ jobs:
             sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
-            sed -i "0,/SUSFS_PATCH_SHA=\"f1979594b06a0daab5005555eac9e41cb39ebcb87aac63c99cbc0db6bc9aaa83\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
             grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 selinux::strict checksum re-pin failed"; exit 1; }
             echo "Duck SELinux strict: kernel_umount.c relaxation hunk stripped, setup checksum re-pinned to $newsha"
           fi
