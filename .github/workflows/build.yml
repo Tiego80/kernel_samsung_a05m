@@ -1976,39 +1976,39 @@ jobs:
           # behavior is then exactly the pre-Arundhara baseline.
           if [ "${OSS_THIN140:-false}" = "true" ]; then
             python3 - "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" <<'PYEOF'
-            from pathlib import Path
-            import sys
-            p = Path(sys.argv[1])
-            text = p.read_text()
-            m = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
-            i = text.find(m)
-            if i < 0:
-                print('FATAL: kernel_umount.c hunk not found for thin strip')
-                sys.exit(1)
-            nxt = text.find('diff --git ', i + len(m))
-            text = text[:i] + (text[nxt:] if nxt >= 0 else '')
-            old_block = (
-                '+    /* Isolated pools (99000-99999) mirror KSUN kernel_umount.c at this pin:\n'
-                '+     * is_isolated_process() bypasses the app-uid/should-umount gates there,\n'
-                '+     * so isolatedProcess probes and WebView-sandbox children get the module\n'
-                '+     * umount + susfs umounted-app scoping; WEBVIEW_ZYGOTE stays excluded. */\n'
-                '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)) ||\n'
-                '+        likely(is_isolated_process(new_uid)))\n'
-                '+        goto do_umount;\n'
-            )
-            new_block = (
-                '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)))\n'
-                '+        goto do_umount;\n'
-            )
-            if text.count(old_block) != 1:
-                print('FATAL: setresuid isolated gate block not found exactly once for thin strip')
-                sys.exit(1)
-            text = text.replace(old_block, new_block)
-            text = text.replace('@@ -54,6 +67,19 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)',
-                                '@@ -54,6 +67,14 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)')
-            p.write_text(text)
-            print('thin: setresuid isolated gate reverted + kernel_umount.c relaxation hunk stripped')
-            sys.exit(0)
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          text = p.read_text()
+          m = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
+          i = text.find(m)
+          if i < 0:
+              print('FATAL: kernel_umount.c hunk not found for thin strip')
+              sys.exit(1)
+          nxt = text.find('diff --git ', i + len(m))
+          text = text[:i] + (text[nxt:] if nxt >= 0 else '')
+          old_block = (
+              '+    /* Isolated pools (99000-99999) mirror KSUN kernel_umount.c at this pin:\n'
+              '+     * is_isolated_process() bypasses the app-uid/should-umount gates there,\n'
+              '+     * so isolatedProcess probes and WebView-sandbox children get the module\n'
+              '+     * umount + susfs umounted-app scoping; WEBVIEW_ZYGOTE stays excluded. */\n'
+              '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)) ||\n'
+              '+        likely(is_isolated_process(new_uid)))\n'
+              '+        goto do_umount;\n'
+          )
+          new_block = (
+              '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)))\n'
+              '+        goto do_umount;\n'
+          )
+          if text.count(old_block) != 1:
+              print('FATAL: setresuid isolated gate block not found exactly once for thin strip')
+              sys.exit(1)
+          text = text.replace(old_block, new_block)
+          text = text.replace('@@ -54,6 +67,19 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)',
+                              '@@ -54,6 +67,14 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)')
+          p.write_text(text)
+          print('thin: setresuid isolated gate reverted + kernel_umount.c relaxation hunk stripped')
+          sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
             sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
@@ -2021,19 +2021,19 @@ jobs:
           # to the filtered file (setup verifies SHA256 before applying).
           if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
             python3 - "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" <<'PYEOF'
-            from pathlib import Path
-            import sys
-            p = Path(sys.argv[1])
-            text = p.read_text()
-            marker = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
-            idx = text.find(marker)
-            if idx < 0:
-                print('FATAL: kernel_umount.c hunk not found for strict strip')
-                sys.exit(1)
-            nxt = text.find('diff --git ', idx + len(marker))
-            p.write_text(text[:idx] + (text[nxt:] if nxt >= 0 else ''))
-            print('strict: kernel_umount.c relaxation hunk stripped')
-            sys.exit(0)
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          text = p.read_text()
+          marker = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
+          idx = text.find(marker)
+          if idx < 0:
+              print('FATAL: kernel_umount.c hunk not found for strict strip')
+              sys.exit(1)
+          nxt = text.find('diff --git ', idx + len(marker))
+          p.write_text(text[:idx] + (text[nxt:] if nxt >= 0 else ''))
+          print('strict: kernel_umount.c relaxation hunk stripped')
+          sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
             sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
