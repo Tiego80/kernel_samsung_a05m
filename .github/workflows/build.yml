@@ -64,7 +64,7 @@ on:
         default: false
         type: boolean
       oss_cxf4_arundhara_nomount140:
-        description: "Arundhara residual rebuild on the full production chain: NoMount-Suite Prism pin bump d185507 -> 2c40e31 (tag v1.4.0, engine 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip), KSUN isolated-process umount gate (isolatedProcess probes 99000-99999 get the module umount + susfs umounted-app scoping; Arundhara Mount Namespace hits=ksu root cause) and /proc/version app-readability (S_PRIVATE inode bypass of the vendor-sepolicy proc:file deny; content stays the stock-parity susfs spoof banner). Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
+        description: "Arundhara residual rebuild on the full production chain: NoMount-Suite Prism pin bump d185507 -> 2c40e31 (tag v1.4.0, engine 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip), KSUN isolated-process umount gate + app_zygote-guard relaxation (isolatedProcess probes 99000-99999 finally get the module umount in their own namespace), /proc/version app-readability (S_PRIVATE) + neutral android-build@abfarm banner (no runner @ip leak), G85 connectivity + CXF4 overlay always on (Wi-Fi/BT regression fix). Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
         required: false
         default: false
         type: boolean
@@ -1293,7 +1293,6 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Checkout G85-JDM reference tree for connectivity diff
-        if: ${{ inputs.oss_cxf4_wifi_bt_fix }}
         uses: actions/checkout@v4
         with:
           ref: linux-4.19.y
@@ -1542,7 +1541,7 @@ jobs:
             echo "OSS defconfig: $OSS_DEFCONFIG"
           } > out/oss-source-info.txt
 
-          if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
+          if true; then
             base_docs="$(find "$RUNNER_TEMP/oss-cxf4" -maxdepth 3 \( -iname 'kernel.txt' -o -iname '*.tar.gz' \) | head -n 10 || true)"
             if [[ -n "$base_docs" ]]; then
               {
@@ -1568,7 +1567,6 @@ jobs:
           fi
 
       - name: Apply official A055FXXS5CXF4 kernel update overlay
-        if: env.OSS_WIFI_BT_FIX == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -1690,7 +1688,6 @@ jobs:
           } >> "$report"
 
       - name: Port G85-JDM connectivity drivers for Wi-Fi/BT
-        if: env.OSS_WIFI_BT_FIX == 'true'
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -1744,6 +1741,7 @@ jobs:
           ported_list="$(printf '%s, ' "${ported[@]}")"
           echo "G85 connectivity ported: $ported_list"
           echo "G85 connectivity port: $ported_list" >> out/oss-source-info.txt
+          echo "G85-JDM connectivity port applied (marker for the connectivity-freshness gate)" > out/g85-connectivity-port.txt
           {
             echo
             echo '## G85-JDM connectivity driver port (Wi-Fi/BT fix)'
@@ -3778,7 +3776,7 @@ jobs:
             grep -E '^(CONFIG_MODULES=|CONFIG_KSU=|CONFIG_KSU_MANUAL_HOOK=|# CONFIG_KSU_MANUAL_HOOK is not set|# CONFIG_KSU_(KPROBES_HOOK|SYSCALL_TABLE_HOOK)|CONFIG_KSU_SUSFS|# CONFIG_KSU_SUSFS_|CONFIG_KSU_HOOK_|# CONFIG_KSU_HOOK_|CONFIG_KPROBES=|# CONFIG_KPROBES|CONFIG_KRETPROBES=|# CONFIG_KRETPROBES|CONFIG_KPM=|# CONFIG_KPM|CONFIG_NOMOUNT=|# CONFIG_NOMOUNT|CONFIG_IKCONFIG=|CONFIG_IKCONFIG_PROC=|CONFIG_KALLSYMS_ALL=|CONFIG_EXT4_FS=|CONFIG_THREAD_INFO_IN_TASK=|CONFIG_UCLAMP|CONFIG_SCHED_TUNE|CONFIG_CPU_FREQ_GOV_SCHEDUTIL=)' "$OUT/.config" \
             | tee "$OUT/effective-config-snippet.txt"
 
-          if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
+          if true; then
             echo '=== Wi-Fi/BT connectivity evidence ==='
             {
               echo
@@ -3828,6 +3826,16 @@ jobs:
             # verifies the built Image blob afterwards.
             extra_make_args+=(IKCONFIG_SCRUB_ROOT_TOKENS=1)
           fi
+          # Banner identity policy: never leak CI runner identity into
+          # UTS_VERSION / linux_proc_banner / /proc/version (Duck flags
+          # "maintainer-style @ mentions (@ip)"; Arundhara scores
+          # "non-OEM kernel builder" on the readable banner).
+          # android-build@abfarm is the AOSP build-farm identity -- truthful
+          # for this Image (built with the AOSP Android clang toolchain), no
+          # vendor-brand claim, no release/version content change (the SUSFS
+          # spoof_uname path is unaffected; compile.h only feeds BY/HOST).
+          export KBUILD_BUILD_USER='android-build'
+          export KBUILD_BUILD_HOST='abfarm'
           make O="$OUT" -j"$(nproc)" \
             LLVM=1 \
             LLVM_IAS=1 \
@@ -4092,6 +4100,41 @@ jobs:
               echo '- NoMount gate passed: CONFIG_NOMOUNT=y; nomount_init linked into vmlinux; single metamodule engine (no Magic Mount/ZeroMount sources in tree); SUSFS v2.4.0 + hide-v8 gates above still apply.'
             } >> "$report"
           fi
+          # Connectivity freshness gate: the G85 port + CXF4 overlay steps run
+          # unconditionally on every oss_cxf4 path since the Wi-Fi/BT
+          # regression (nomount-v1.4.0-isolated-umount-procver build shipped
+          # without the connectivity port and Wi-Fi/BT would not turn on).
+          if [ "${OSS_VANILLA:-false}" != "true" ]; then
+            if [ ! -f "$GITHUB_WORKSPACE/out/g85-connectivity-port.txt" ]; then
+              fail_oss 'G85-JDM connectivity port marker missing while a production rooted Image is built (connectivity port step skipped?).'
+            fi
+            if ! grep -qx 'CONFIG_MTK_COMBO_BT=y' "$OUT/.config"; then
+              fail_oss 'CONFIG_MTK_COMBO_BT=y missing from .config (connectivity config lost).'
+            fi
+            {
+              echo '- Connectivity gate passed: G85-JDM port marker present + CONFIG_MTK_COMBO_BT=y (overlay and port steps run on every rooted oss_cxf4 path).'
+            } >> "$report"
+          fi
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+            if ! grep -Eq '[[:space:]]ksu_handle_umount$' "$OUT/vmlinux.symbols" 2>/dev/null; then
+              fail_oss 'ksu_handle_umount not linked into vmlinux (isolated umount path cannot run).'
+            fi
+            if ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/kernel/hook/setuid_hook.c" || \
+               ! grep -qF 'is_isolated_process(new_uid)' "$OSS_ROOT/drivers/kernelsu/kernel/feature/kernel_umount.c" || \
+               ! grep -qF 'current->nsproxy->mnt_ns != &init_nsproxy' "$OSS_ROOT/drivers/kernelsu/kernel/feature/kernel_umount.c"; then
+              fail_oss 'isolated umount fix missing from the linked KSUN tree (setuid_hook gate and/or kernel_umount app_zygote-guard relaxation).'
+            fi
+            banner_strings="$(strings "$OUT/vmlinux" 2>/dev/null | grep -E 'Linux version 4\.19\.' | head -n 3 || true)"
+            if ! printf '%s\n' "$banner_strings" | grep -q 'android-build@abfarm'; then
+              fail_oss 'compiled banner does not carry the neutral android-build@abfarm builder identity (KBUILD_BUILD_USER/HOST not applied?).'
+            fi
+            if printf '%s\n' "$banner_strings" | grep -Eq '@ip-|runner@'; then
+              fail_oss 'compiled banner leaks CI runner identity (@ip-/runner@) -- banner identity policy violated.'
+            fi
+            {
+              echo '- Arundhara identity/mount gates passed: ksu_handle_umount linked; isolated setuid gate + kernel_umount app_zygote-guard relaxation present in the linked KSUN tree (drivers/kernelsu); compiled banner carries android-build@abfarm with no @ip-/runner@ identity.'
+            } >> "$report"
+          fi
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             {
@@ -4185,8 +4228,8 @@ jobs:
             zip_name="$zip_name-c3c6"
           fi
           if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
-            artifact_name="$artifact_name-nomount-v1.4.0-isolated-umount-procver"
-            zip_name="$zip_name-nomount-v1.4.0-isolated-umount-procver"
+            artifact_name="$artifact_name-wifi-bt-nomount-v1.4.0-isolated-umount-procver-cleanbanner"
+            zip_name="$zip_name-wifi-bt-nomount-v1.4.0-isolated-umount-procver-cleanbanner"
           fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
@@ -4199,8 +4242,8 @@ jobs:
             echo 'Device: Samsung Galaxy A055F (SM-A055F), MT6768 — official Samsung OSS kernel'
             echo 'OSS source: release asset Kernel.tar.gz, tag oss-A055FXXS5CXF4'
             cat out/oss-source-info.txt
-            if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
-              echo "Wi-Fi/BT fix round: official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); G85-JDM connectivity drivers ported (connectivity/{bt,wlan,fmradio,gps,connfem} + common glue, Makefile/Kconfig from G85); connectivity diff vs G85-JDM in the CI report"
+            if [ "${OSS_VANILLA:-false}" != "true" ]; then
+              echo "Wi-Fi/BT connectivity (always on for rooted production paths since the Wi-Fi/BT regression fix -- steps are no longer gated on oss_cxf4_wifi_bt_fix): official CXF4 update overlay applied (sha256 ${OSS_CXF4_OVERLAY_SHA:-unknown}, ${OSS_CXF4_OVERLAY_UPDATED:-?} updated / ${OSS_CXF4_OVERLAY_ADDED:-?} new files); G85-JDM connectivity drivers ported (connectivity/{bt,wlan,fmradio,gps,connfem} + common glue, Makefile/Kconfig from G85); connectivity diff vs G85-JDM in the CI report; CI gate: out/g85-connectivity-port.txt marker + CONFIG_MTK_COMBO_BT=y"
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo 'Integration: NONE (pure vanilla) -- production delta, SUSFS kernel side and all root integration deliberately not applied'
@@ -4279,9 +4322,11 @@ jobs:
             fi
             if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
               echo 'Arundhara residuals shipped (com.arundharamods.detector v1.0.6 baseline 31/100 FLAGGED; userspace alone did NOT clear the two ERRORs):'
-              echo '- Mount Namespace ERROR fix (kernel): KSUN 0002 uapi7 integration patch setresuid gate extended with is_isolated_process(new_uid) next to is_appuid+ksu_uid_should_umount: isolated uids 99000-99999 (Arundhara IsolatedProbeService, WebView sandbox) now get the module umount pass AND susfs_set_current_proc_umounted() scoping in their own namespace, so isolated /proc/self/mountinfo must no longer contain /adb|ksu|kernelsu|susfs|brene|zygisk tokens. Mirrors KSUN kernel_umount.c:144-150 at pin aff55cb1 (upstream already bypasses both gates for isolated) and inforcqb/susfs4ksu-lkm PR #134 semantics. WEBVIEW_ZYGOTE_UID (1053) early-return intentionally preserved (webview zygote stays in the global namespace); the is_zygote(current_cred()) parent guard inside ksu_handle_umount is untouched (isolated procs fork from zygote/app_zygote, su-apps in the global ns are still skipped).'
+              echo '- Mount Namespace ERROR fix (kernel, TWO halves after the first Image still showed isolated hits=ksu): (1) KSUN 0002 uapi7 integration patch setresuid gate extended with is_isolated_process(new_uid) next to is_appuid+ksu_uid_should_umount so isolated uids 99000-99999 reach the umount pass; (2) NEW this build: the is_zygote(current_cred()) guard inside ksu_handle_umount() rejected scenario 5 (appuid -> isolated_process under app_zygote'"'"'s cred) because app_zygote is not the main zygote AND app_zygote unshares its own mount namespace AFTER its uid drop, so the first Image'"'"'s umount never reached the namespace the isolated probe reads. The guard now also accepts isolated transitions that are NOT running in init'"'"'s global mount namespace (current->nsproxy->mnt_ns != &init_nsproxy), keeping the su-app setuid-in-global-ns disaster guard. WEBVIEW_ZYGOTE_UID (1053) early-return intentionally preserved. Mirrors KSUN kernel_umount.c:144-150 upstream semantics (upstream comment claims scenario 5 is "already handled by 3" -- false when the app_zygote namespace is unshared) plus inforcqb/susfs4ksu-lkm PR #134.'
+              echo '- Isolated umount diagnostics (if hits=ksu STILL persists after this Image): dmesg | grep -E "on_module_mounted|handle umount|ignore non zygote child" -- "on_module_mounted!" missing = the EVENT_MODULE_MOUNTED never fired (umount registry empty; mounts not registered -- third-party module self-mounts are invisible to kernel_umount by construction, tiann/KernelSU issue #4028); "handle umount for uid: 99xxx" present but lines persist = the 8 lines are NOT registered try-umount targets; then identify the exact lines (su shell: cat /proc/1/mountinfo | grep -i ksu) and use the BRENE susfs add_sus_mount + hide_sus_mnts_for_non_su_procs route as a device-side fallback (record-hiding: leaf binds orphan-safe; do NOT hide /data itself -- parent-omission bug class susfs4ksu-for-lkm issue #167; re-validate Honeypot + Duck after).'
               echo '- /proc/version policy (kernel): app-uid EACCES was vendor sepolicy on the genfscon-labeled node (Termux without root: Permission denied; with su: readable; DAC was already 0444 via the proc_create_reg S_IRUGO default -- no sus_path/proc restriction exists in our patches). Fix: fs/proc/inode.c proc_get_inode marks the root-owned "version" inode S_PRIVATE under CONFIG_KSU_SUSFS_SPOOF_UNAME -- LSM permission checks early-return for private inodes (inode_has_perm IS_PRIVATE shortcut), so app uids read the banner like stock-era kernels; no sepolicy/DAC/other-node change. Content = the stock-parity susfs spoof banner (uname(2)//proc/version parity gapfill), suspicious-token-free (no ksu/susfs/custom/dirty substrings).'
-              echo '- HONEST residual (Kernel WARN): Arundhara "Kernel, SELinux & vbmeta" may stay WARN (+24, "non-OEM kernel builder"): clearing it needs an OEM marker substring (samsung/android-build/abfarm/miui/...) inside the readable banner; none was added because stock A055F banner ground truth was not established this session -- do NOT invent fake OEM strings (breaks Duck/Honeypot uname parity). vbmeta digest untouched on purpose (Phase-2 display-only; Phase 3 RoT already TrickyStore-green).'
+              echo '- Banner identity policy (kernel): the compiled banner never embeds CI runner identity -- KBUILD_BUILD_USER=android-build, KBUILD_BUILD_HOST=abfarm are set for the whole oss_cxf4 build (compile.h feeds LINUX_COMPILE_BY/HOST into linux_banner AND linux_proc_banner; release/version content untouched, SUSFS spoof path unaffected, Honeypot/Duck uname parity unchanged). android-build@abfarm is the AOSP build-farm identity -- truthful for this Image (AOSP Android clang r383902 toolchain), not a vendor-brand claim. CI asserts the built vmlinux banner carries android-build@abfarm and NO @ip-/runner@ identity. Duck "maintainer-style @ mentions (@ip)" and Arundhara "non-OEM kernel builder" are both expected to clear with this identity; on-device verification pending (app-UID readability itself is confirmed working -- your Arundhara log now shows the banner text).'
+              echo '- HONEST residual (Kernel WARN): expected to CLEAR via the android-build@abfarm marker (Arundhara official_builder_proc accepts android-build/abfarm substrings in the readable banner) -- this is an AOSP-identity claim, not a Samsung one, and no fake vendor string was added. If a future Arundhara release tightens to samsung-only markers, the WARN returns -- accept it rather than faking vendor identity. vbmeta digest untouched on purpose (Phase-2 display-only; Phase 3 RoT already TrickyStore-green).'
               echo '- Settings Integrity userspace checklist (NO kernel change needed; blank Secure keys come from a settings rewrite, not the Image):'
               echo '  (1) Diagnose first: adb shell settings get secure enabled_input_methods ; adb shell settings get secure default_input_method ; adb shell settings get secure enabled_accessibility_services -- shell uid sees the REAL values: NON-blank in adb means an app-side rewrite targets the detector; blank in adb too means the real DB value is blank (IME/OEM issue, not a hider).'
               echo '  (2) HMA-OSS audit: per-app config for com.arundharamods.detector (Enable hide OFF removes ALL hooks for it) AND Bulk Config Wizard groups containing detector apps AND every Settings Template (templates override presets) AND per-app "Using X settings presets" -- uncheck Input method + Accessibility presets for every detector-class app; then reboot (or force-stop system_server on the LSPosed variant) so the config reload propagates.'

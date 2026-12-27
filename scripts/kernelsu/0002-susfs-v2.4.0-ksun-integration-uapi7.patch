@@ -395,3 +395,24 @@ index 9c7ac7bb..48a74ebf 100644
  #ifdef CONFIG_KSU_DEBUG
  	pr_info("sys_reboot: intercepted call! magic: 0x%x id: %d\n", magic1,
  		magic2);
+diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c
+--- a/kernel/feature/kernel_umount.c
++++ b/kernel/feature/kernel_umount.c
+@@ -153,7 +153,15 @@
+ 	// because some su apps may setuid to untrusted_app but they are in global mount namespace
+ 	// when we umount for such process, that is a disaster!
+ 	// also handle case 4 and 5
+-	bool is_zygote_child = is_zygote(current_cred());
++	/* Isolated umount fix: scenario 5 (appuid -> isolated_process under
++	 * app_zygote's cred) is rejected by is_zygote() alone, so the umount
++	 * never reaches the app_zygote mount namespace (unshared after its own
++	 * uid drop) and isolated probes keep the module-era mount view. Allow
++	 * isolated transitions that are NOT running in init's global mount
++	 * namespace; the su-app setuid-in-global-ns disaster case stays refused. */
++	bool is_zygote_child = is_zygote(current_cred()) ||
++			       (is_isolated_process(new_uid) &&
++				current->nsproxy->mnt_ns != &init_nsproxy);
+ 	if (!is_zygote_child) {
+ 		pr_info("handle umount ignore non zygote child: %d\n", current->pid);
+ 		return 0;
+
