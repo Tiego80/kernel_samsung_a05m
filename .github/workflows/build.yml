@@ -83,13 +83,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_nomount140_banner_noat:
+        description: "Thin upgrade on the baseline production path (pre-Arundhara, pre-isolated-umount): Delta 1 = NoMount-Suite pin d185507 (engine 1.36.15) -> 2c40e31 / tag v1.4.0 (engine 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip); Delta 2 = linux_banner/linux_proc_banner separator user@host -> space (ZERO @ in the banner strings, android-build + abfarm tokens kept). The applied 0002 uapi7 patch has its setresuid is_isolated_process gate lines AND the kernel_umount.c app_zygote-guard hunk stripped at CI time so umount behavior is exactly the baseline. SELinux-hide v8, SUSFS gates, gapfill/C3/C6, connectivity untouched. Requires uapi7+nomount+gapfill+c3c6; refuses arundhara/banner-noat/selinux-recon/duck-selinux-strict and bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1295,7 +1300,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1399,6 +1404,7 @@ jobs:
           OSS_BANNER_NOAT_INPUT: ${{ inputs.oss_cxf4_banner_noat }}
           OSS_SELINUX_RECON_INPUT: ${{ inputs.oss_cxf4_selinux_recon }}
           OSS_DUCK_STRICT_INPUT: ${{ inputs.oss_cxf4_duck_selinux_strict }}
+          OSS_THIN140_INPUT: ${{ inputs.oss_cxf4_nomount140_banner_noat }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1414,6 +1420,7 @@ jobs:
           echo "OSS_BANNER_NOAT=$OSS_BANNER_NOAT_INPUT" >> "$GITHUB_ENV"
           echo "OSS_SELINUX_RECON=$OSS_SELINUX_RECON_INPUT" >> "$GITHUB_ENV"
           echo "OSS_DUCK_STRICT=$OSS_DUCK_STRICT_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_THIN140=$OSS_THIN140_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1460,6 +1467,16 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_THIN140_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ] || [ "$OSS_C3C6_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 thin::oss_cxf4_nomount140_banner_noat requires the full production chain (uapi7+nomount+gapfill+c3c6)"
+              exit 1
+            fi
+            if [ "$OSS_ARUNDHARA_INPUT" = "true" ] || [ "$OSS_BANNER_NOAT_INPUT" = "true" ] || [ "$OSS_SELINUX_RECON_INPUT" = "true" ] || [ "$OSS_DUCK_STRICT_INPUT" = "true" ] || [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 thin::oss_cxf4_nomount140_banner_noat is a thin baseline build -- refuses arundhara/banner-noat/selinux-recon/duck-selinux-strict and bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1468,7 +1485,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1950,6 +1967,54 @@ jobs:
           mkdir -p "$OSS_ROOT/scripts/kernelsu"
           cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/setup-kernelsu.sh" "$OSS_ROOT/scripts/kernelsu/"
           cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/"*.patch "$OSS_ROOT/scripts/kernelsu/"
+          # Thin baseline reconstruction: strip BOTH isolated-umount changes
+          # from the applied uapi7 SUSFS integration patch -- the setresuid
+          # is_isolated_process gate lines (back to the pre-Arundhara
+          # app-uid-only gate, hunk header re-anchored) and the whole
+          # kernel/feature/kernel_umount.c app_zygote-guard-relaxation hunk
+          # -- then re-pin the copied setup script's checksum. umount
+          # behavior is then exactly the pre-Arundhara baseline.
+          if [ "${OSS_THIN140:-false}" = "true" ]; then
+            python3 - "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" <<'PYEOF'
+            from pathlib import Path
+            import sys
+            p = Path(sys.argv[1])
+            text = p.read_text()
+            m = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
+            i = text.find(m)
+            if i < 0:
+                print('FATAL: kernel_umount.c hunk not found for thin strip')
+                sys.exit(1)
+            nxt = text.find('diff --git ', i + len(m))
+            text = text[:i] + (text[nxt:] if nxt >= 0 else '')
+            old_block = (
+                '+    /* Isolated pools (99000-99999) mirror KSUN kernel_umount.c at this pin:\n'
+                '+     * is_isolated_process() bypasses the app-uid/should-umount gates there,\n'
+                '+     * so isolatedProcess probes and WebView-sandbox children get the module\n'
+                '+     * umount + susfs umounted-app scoping; WEBVIEW_ZYGOTE stays excluded. */\n'
+                '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)) ||\n'
+                '+        likely(is_isolated_process(new_uid)))\n'
+                '+        goto do_umount;\n'
+            )
+            new_block = (
+                '+    if (likely(is_appuid(new_uid) && ksu_uid_should_umount(new_uid)))\n'
+                '+        goto do_umount;\n'
+            )
+            if text.count(old_block) != 1:
+                print('FATAL: setresuid isolated gate block not found exactly once for thin strip')
+                sys.exit(1)
+            text = text.replace(old_block, new_block)
+            text = text.replace('@@ -54,6 +67,19 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)',
+                                '@@ -54,6 +67,14 @@ int ksu_handle_setresuid(uid_t old_uid, uid_t new_uid)')
+            p.write_text(text)
+            print('thin: setresuid isolated gate reverted + kernel_umount.c relaxation hunk stripped')
+            sys.exit(0)
+          PYEOF
+            newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
+            sed -i "0,/SUSFS_PATCH_SHA=\"f1979594b06a0daab5005555eac9e41cb39ebcb87aac63c99cbc0db6bc9aaa83\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 thin::thin checksum re-pin failed"; exit 1; }
+            echo "Thin baseline: isolated hunks stripped, setup checksum re-pinned to $newsha"
+          fi
           # Duck SELinux strict insurance: strip the kernel_umount.c
           # app_zygote-guard-relaxation hunk from the applied uapi7 SUSFS
           # integration patch, then re-pin the copied setup script's checksum
@@ -3137,7 +3202,7 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           export SUITE_DIR="$RUNNER_TEMP/nomount-suite"
           echo "SUITE_DIR=$SUITE_DIR" >> "$GITHUB_ENV"
-          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
             expect_sha="2c40e31006932090a2d8b79abb8717ad0c1a7cfa"
           else
             expect_sha="d185507d7445ef882b42ab0a32587c5092c587d2"
@@ -3155,7 +3220,7 @@ jobs:
               exit 1
             fi
           done
-          if [ "${OSS_ARUNDHARA:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
+          if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
             echo "::error title=OSS CxF4 NoMount::v1.4.0 engine version assert failed (want NM_MODULE_VERSION \"1.36.17\")"
             exit 1
           fi
@@ -3307,13 +3372,25 @@ jobs:
               echo '- kernel_umount.c app_zygote-guard relaxation stripped; setresuid isolated gate retained (upstream semantics).'
             } >> "$report"
           fi
+          if [ "${OSS_THIN140:-false}" = "true" ]; then
+            if grep -qF 'is_isolated_process(new_uid)' "$KSUN_DIR/kernel/hook/setuid_hook.c" || grep -qF 'init_nsproxy' "$KSUN_DIR/kernel/feature/kernel_umount.c"; then
+              echo "::error title=OSS CxF4 thin::thin build still carries isolated-umount changes (baseline reconstruction failed)"
+              exit 1
+            fi
+            {
+              echo
+              echo '## Thin baseline gates'
+              echo
+              echo '- Isolated-umount changes absent from the applied KSUN tree (setresuid app-uid-only gate, no kernel_umount.c relaxation) -- umount behavior = pre-Arundhara baseline.'
+            } >> "$report"
+          fi
           # Banner-noat (flag-gated): swap the user@host separator in
           # linux_banner/linux_proc_banner for a space so app-visible
           # /proc/version carries ZERO @ characters. KBUILD_BUILD_USER/HOST
           # still supply android-build/abfarm (Arundhara builder marker); the
           # SUSFS spoof path only substitutes sysname/release/version and
           # cannot touch this literal, so the separator must be patched.
-          if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+          if [ "${OSS_BANNER_NOAT:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
             set +e
             (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/banner-noat.patch") > "$RUNNER_TEMP/banner-noat.log" 2>&1
             bn_rc=$?
@@ -4202,7 +4279,7 @@ jobs:
             if ! grep -Eq '[[:space:]]nomount_init$' "$OUT/vmlinux.symbols"; then
               fail_oss 'nomount_init not linked into vmlinux (NoMount built-in missing).'
             fi
-            if [ "${OSS_ARUNDHARA:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
+            if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
               fail_oss 'NoMount engine must be 1.36.17 (Suite v1.4.0) for the arundhara build.'
             fi
             {
@@ -4244,7 +4321,7 @@ jobs:
               echo '- Arundhara identity/mount gates passed: ksu_handle_umount linked; isolated setuid gate + kernel_umount app_zygote-guard relaxation present in the linked KSUN tree (drivers/kernelsu); compiled banner carries android-build + abfarm with no @ip-/runner@ identity.'
             } >> "$report"
           fi
-          if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
+          if [ "${OSS_BANNER_NOAT:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
             banner_strings="$(strings "$OUT/vmlinux" 2>/dev/null | grep -E 'Linux version 4\.19\.' | head -n 3 || true)"
             if printf '%s\n' "$banner_strings" | grep -q '@'; then
               fail_oss 'compiled banner still contains an @ character (banner-noat patch not effective in the built Image).'
@@ -4367,6 +4444,10 @@ jobs:
             artifact_name="$artifact_name-duck-selinux-strict"
             zip_name="$zip_name-duck-selinux-strict"
           fi
+          if [ "${OSS_THIN140:-false}" = "true" ]; then
+            artifact_name="$artifact_name-nomount-v1.4.0-banner-noat"
+            zip_name="$zip_name-nomount-v1.4.0-banner-noat"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4448,7 +4529,7 @@ jobs:
               echo '- On-device validation NOT claimed for C3/C6 either: retest Honeypot after flashing (BRENE optional, Priority UID Filter OFF for the A/B) and capture dmesg if C3 T1 persists -- the why=o/s/q line names the exact packing quirk.'
             fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-              if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+              if [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
                 echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 2c40e31006932090a2d8b79abb8717ad0c1a7cfa = tag v1.4.0, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.17; pin bumped from d185507d7445ef882b42ab0a32587c5092c587d2 / engine 1.36.15: folders/removed files/cached opens stock behavior, font visibility for hidden apps, overlay partition isolation); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed; CI asserts engine 1.36.17 so the Image is NOT older than the v1.4.0 Suite'
                 echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.4.0.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0, NOT the older 00_NoMount-Module-v1.3.222.zip) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the Suite warns if the kernel engine is older than the Suite, and this Image is 1.36.17 so the pairing holds; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
               else
@@ -4472,8 +4553,16 @@ jobs:
               echo '- Regression bar after flashing (revalidate on device, NOT claimed by CI): Honeypot v2.4.9 full CLEAN (isolated umount also scopes sus_path to isolated pools -- re-run the isolated anchors), Duck (hide-v8/SELinux path + uname(2)//proc/version parity unchanged, banner content identical to prior builds), camera / Wi-Fi / BT / flashlight OK, TrickyStore attestation green. Isolated-pool hiding also stays covered by the NoMount engine (NM_HIDE_APPZYGOTE|NM_HIDE_ISOLATED default).'
               echo '- On-device validation NOT claimed: Arundhara/Honeypot/Duck results are unverified until the user flashes this Image and reports back; CI evidence covers patch application (fuzz=0), structural gates, and symbol linkage only.'
             fi
-            if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
-              echo 'Banner-noat (Duck @mention fix): linux_banner + linux_proc_banner in init/version.c carry the builder identity WITHOUT an @ separator -- the app-visible /proc/version (readable via the S_PRIVATE gate) reads "Linux version 4.19.191 (android-build abfarm) (Android ... clang ...) <UTS_VERSION>" with ZERO @ characters anywhere in the string; uname(2) release/version and the SUSFS spoof path are unchanged (spoof never touched this literal anyway). CI asserts the built vmlinux banner strings have no @, no runner/ip-10- identity, and keep the android-build + abfarm tokens (Arundhara builder WARN stays cleared). Duck "Kernel identity contains maintainer-style @ mentions" is expected to CLEAR with this Image. Nothing else changed: umount gates, NoMount v1.4.0 / engine 1.36.17 (userspace zip 00_NoMount-Module-v1.4.0.zip), G85 connectivity + CXF4 overlay (always on, CI-gated), SUSFS feature set, Settings policy (userspace-only checklist above), ro.boot.vbmeta.digest untouched.'
+            if [ "${OSS_BANNER_NOAT:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
+              echo 'Banner-noat (Duck @mention fix): linux_banner + linux_proc_banner in init/version.c carry the builder identity WITHOUT an @ separator -- the kernel banner strings read "Linux version 4.19.191 (android-build abfarm) (Android ... clang ...) <UTS_VERSION>" with ZERO @ characters anywhere in the string; uname(2) release/version and the SUSFS spoof path are unchanged (spoof never touched this literal anyway). CI asserts the built vmlinux banner strings have no @, no runner/ip-10- identity, and keep the android-build + abfarm tokens (Arundhara builder-marker list still matches). Duck "Kernel identity contains maintainer-style @ mentions" is expected to CLEAR with this Image.'
+            fi
+            if [ "${OSS_THIN140:-false}" = "true" ]; then
+              echo 'Thin upgrade build (baseline production path + exactly two deltas):'
+              echo '- Delta 1 NoMount-Suite: pin d185507d7445ef882b42ab0a32587c5092c587d2 (engine 1.36.15, userspace zip 00_NoMount-Module-v1.3.222.zip) -> 2c40e31006932090a2d8b79abb8717ad0c1a7cfa / tag v1.4.0 (engine NM_MODULE_VERSION 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip); in-tree hookless/ Prism only (CONFIG_NOMOUNT=y, nomount_init linked, engine version asserted in source AND built tree); integration/fionread/listxattr/C3 engine patches re-applied at --fuzz=0 (task_mmu hunk placed by the existing hand-insert path). No maxsteeel, no LKM (KPROBES off), no metamodule swap.'
+              echo '- Delta 2 banner: init/version.c separator user@host -> space only; KBUILD_BUILD_USER=android-build / KBUILD_BUILD_HOST=abfarm unchanged; no runner/ip-10- identity (CI-asserted on the built vmlinux). NOTE for this thin build: app-UID /proc/version readability matches the baseline (no S_PRIVATE procver patch -- that was an Arundhara-flag feature); the banner STRINGS themselves are what this delta changes.'
+              echo '- Baseline preservation, explicitly unchanged from the pre-Arundhara production build-info: SELinux-hide v8 timing-parity (ZERO edits to selinux_hide/rules/services/selinuxfs hooks/setprocattr/access-context nodes; no selinux_recon or duck_selinux_strict content); isolated-umount experiments EXCLUDED (the applied 0002 uapi7 patch had its setresuid is_isolated_process gate lines and the kernel_umount.c app_zygote-guard hunk stripped at CI time, checksum re-pinned, CI-asserted absent from the linked KSUN tree); SUSFS v2.4.0 full gate set, gapfill (IKCONFIG scrub, listxattr parity, ENABLE_LOG=n, priority/cgroup wiring, uname/version parity), C3 EROFS per-entry d_off, C6 loop sysfs hide -- all as baseline.'
+              echo '- Platform constants: KSUN legacy pin aff55cb161b41be6668079b32db9b8609c7640fa, UAPI 7, reported version 33337, CONFIG_KSU_MANUAL_HOOK=y, KPROBES off; manager pairing KernelSU_Next dev@32cfed95 / versionCode 33768 (UAPI 7, NOT 33355); clang r383902; a05m_defconfig + production overrides; G85 connectivity port + CXF4 overlay ran unconditionally (CI marker + CONFIG_MTK_COMBO_BT=y gate); ro.boot.vbmeta.digest untouched.'
+              echo '- On-device validation NOT claimed: flash, pair 00_NoMount-Module-v1.4.0.zip (remove other metamodules), then re-run Duck (kernel @mention expected to stay cleared via banner strings) and Honeypot; report results before any further kernel work.'
             fi
             if [ "${OSS_SELINUX_RECON:-false}" = "true" ]; then
               echo 'Duck SELinux DANGER recon (NO kernel behavior change this build -- every scoring hypothesis checked against Duck eltavine/Duck-Detector-Refactoring sources and our hide-v8 tree):'
