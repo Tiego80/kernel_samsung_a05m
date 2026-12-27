@@ -73,13 +73,23 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_selinux_recon:
+        description: "Duck SELinux DANGER recon build (no kernel behavior change): ships the full recon conclusions in build-info (mount-ID ns-copy stock dynamics + app_zygote umount predates the relaxation; ksu_types timing probe <5.10-gated off per Duck PR #451; AVC lookup counters query-parity by hide-v8 design; app-blocked getenforce = stock neverallow), plus the Duck-paradox debug checklist for the next selinux.txt. Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
+      oss_cxf4_duck_selinux_strict:
+        description: "Duck SELinux strict insurance (only if a future Duck run proves the kernel_umount app_zygote-guard relaxation causes the mount-ID Detected): strips the kernel_umount.c guard-relaxation hunk from the applied 0002 uapi7 patch (setresuid isolated gate stays -- upstream semantics), reverting app_zygote to pre-relaxation umount behavior. Arundhara isolated probes that fork from per-app app_zygote will lose the umount fix while Arundhara's own main-app umount and the journal_checksum FP stay unaffected. Requires uapi7+nomount+gapfill+c3c6 all true; never bakasu/nova/finasu/vanilla"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1285,7 +1295,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1387,6 +1397,8 @@ jobs:
           OSS_C3C6_INPUT: ${{ inputs.oss_cxf4_stealth_c3_c6 }}
           OSS_ARUNDHARA_INPUT: ${{ inputs.oss_cxf4_arundhara_nomount140 }}
           OSS_BANNER_NOAT_INPUT: ${{ inputs.oss_cxf4_banner_noat }}
+          OSS_SELINUX_RECON_INPUT: ${{ inputs.oss_cxf4_selinux_recon }}
+          OSS_DUCK_STRICT_INPUT: ${{ inputs.oss_cxf4_duck_selinux_strict }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1400,6 +1412,8 @@ jobs:
           echo "OSS_C3C6=$OSS_C3C6_INPUT" >> "$GITHUB_ENV"
           echo "OSS_ARUNDHARA=$OSS_ARUNDHARA_INPUT" >> "$GITHUB_ENV"
           echo "OSS_BANNER_NOAT=$OSS_BANNER_NOAT_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_SELINUX_RECON=$OSS_SELINUX_RECON_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_DUCK_STRICT=$OSS_DUCK_STRICT_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1436,6 +1450,16 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_SELINUX_RECON_INPUT" = "true" ] || [ "$OSS_DUCK_STRICT_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ] || [ "$OSS_C3C6_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 selinux::oss_cxf4_selinux_recon/oss_cxf4_duck_selinux_strict require the full production chain (uapi7+nomount+gapfill+c3c6)"
+              exit 1
+            fi
+            if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 selinux::selinux flags must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1444,7 +1468,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -1926,6 +1950,31 @@ jobs:
           mkdir -p "$OSS_ROOT/scripts/kernelsu"
           cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/setup-kernelsu.sh" "$OSS_ROOT/scripts/kernelsu/"
           cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/"*.patch "$OSS_ROOT/scripts/kernelsu/"
+          # Duck SELinux strict insurance: strip the kernel_umount.c
+          # app_zygote-guard-relaxation hunk from the applied uapi7 SUSFS
+          # integration patch, then re-pin the copied setup script's checksum
+          # to the filtered file (setup verifies SHA256 before applying).
+          if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
+            python3 - "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" <<'PYEOF'
+            from pathlib import Path
+            import sys
+            p = Path(sys.argv[1])
+            text = p.read_text()
+            marker = 'diff --git a/kernel/feature/kernel_umount.c b/kernel/feature/kernel_umount.c'
+            idx = text.find(marker)
+            if idx < 0:
+                print('FATAL: kernel_umount.c hunk not found for strict strip')
+                sys.exit(1)
+            nxt = text.find('diff --git ', idx + len(marker))
+            p.write_text(text[:idx] + (text[nxt:] if nxt >= 0 else ''))
+            print('strict: kernel_umount.c relaxation hunk stripped')
+            sys.exit(0)
+          PYEOF
+            newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
+            sed -i "0,/SUSFS_PATCH_SHA=\"f1979594b06a0daab5005555eac9e41cb39ebcb87aac63c99cbc0db6bc9aaa83\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 selinux::strict checksum re-pin failed"; exit 1; }
+            echo "Duck SELinux strict: kernel_umount.c relaxation hunk stripped, setup checksum re-pinned to $newsha"
+          fi
           if [[ ! -f "$OSS_ROOT/scripts/kernelsu/0001-manual-sucompat-retry-uapi7.patch" ]] || ! grep -q 'KSUN_UAPI_MODE' "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"; then
             echo "::error title=OSS CxF4 setup::scripts/kernelsu overlay from the checkout failed"
             exit 1
@@ -3242,6 +3291,22 @@ jobs:
               echo '- KSUN isolated umount gate: is_isolated_process(new_uid) present in kernel/hook/setuid_hook.c after the edited 0002 uapi7 patch.'
             } >> "$report"
           fi
+          if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
+            if grep -qF 'init_nsproxy' "$KSUN_DIR/kernel/feature/kernel_umount.c"; then
+              echo "::error title=OSS CxF4 selinux::strict build still carries the kernel_umount app_zygote-guard relaxation"
+              exit 1
+            fi
+            if ! grep -qF 'is_isolated_process(new_uid)' "$KSUN_DIR/kernel/hook/setuid_hook.c"; then
+              echo "::error title=OSS CxF4 selinux::strict build lost the setresuid isolated gate (must stay; upstream semantics)"
+              exit 1
+            fi
+            {
+              echo
+              echo '## Duck SELinux strict gates'
+              echo
+              echo '- kernel_umount.c app_zygote-guard relaxation stripped; setresuid isolated gate retained (upstream semantics).'
+            } >> "$report"
+          fi
           # Banner-noat (flag-gated): swap the user@host separator in
           # linux_banner/linux_proc_banner for a space so app-visible
           # /proc/version carries ZERO @ characters. KBUILD_BUILD_USER/HOST
@@ -4294,6 +4359,14 @@ jobs:
             artifact_name="$artifact_name-banner-noat"
             zip_name="$zip_name-banner-noat"
           fi
+          if [ "${OSS_SELINUX_RECON:-false}" = "true" ]; then
+            artifact_name="$artifact_name-selinux-recon"
+            zip_name="$zip_name-selinux-recon"
+          fi
+          if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
+            artifact_name="$artifact_name-duck-selinux-strict"
+            zip_name="$zip_name-duck-selinux-strict"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4401,6 +4474,14 @@ jobs:
             fi
             if [ "${OSS_BANNER_NOAT:-false}" = "true" ]; then
               echo 'Banner-noat (Duck @mention fix): linux_banner + linux_proc_banner in init/version.c carry the builder identity WITHOUT an @ separator -- the app-visible /proc/version (readable via the S_PRIVATE gate) reads "Linux version 4.19.191 (android-build abfarm) (Android ... clang ...) <UTS_VERSION>" with ZERO @ characters anywhere in the string; uname(2) release/version and the SUSFS spoof path are unchanged (spoof never touched this literal anyway). CI asserts the built vmlinux banner strings have no @, no runner/ip-10- identity, and keep the android-build + abfarm tokens (Arundhara builder WARN stays cleared). Duck "Kernel identity contains maintainer-style @ mentions" is expected to CLEAR with this Image. Nothing else changed: umount gates, NoMount v1.4.0 / engine 1.36.17 (userspace zip 00_NoMount-Module-v1.4.0.zip), G85 connectivity + CXF4 overlay (always on, CI-gated), SUSFS feature set, Settings policy (userspace-only checklist above), ro.boot.vbmeta.digest untouched.'
+            fi
+            if [ "${OSS_SELINUX_RECON:-false}" = "true" ]; then
+              echo 'Duck SELinux DANGER recon (NO kernel behavior change this build -- every scoring hypothesis checked against Duck eltavine/Duck-Detector-Refactoring sources and our hide-v8 tree):'
+              echo '- H1 mount-ID Detected = NOT caused by the isolated umount changes: the app_zygote process runs with an APP uid (u0_aXXX), so scenario-3 umount ran for it since the first isolated build; the new relaxation only covers appuid->isolated children; no code path in KSU/SUSFS/NoMount remounts anything (umount-only, no ID churn). app_zygote=5992 vs app=1034 with near-constant delta is a whole-tree namespace COPY: CLONE_NEWNS allocates fresh mnt_ids for every copied mount, so the app_zygote (per-app useAppZygote carrier Duck spawns) view ALWAYS carries higher IDs than the app view -- stock dynamics, direction and magnitude vary with boot/probe history. VERDICT: inherent to Duck cross-ns correlation on any umount/hide stack AND stock-consistent in shape; not fixable without fabricating IDs (worse). Insurance shipped: oss_cxf4_duck_selinux_strict=true strips the app_zygote-guard relaxation (setresuid gate stays) if a future Duck A/B ever proves causality.'
+              echo '- H2 ksu_types timing = NOT the DANGER scorer on 4.19: Duck PR #451 skips App-Zygote parent timing on kernels older than 5.10 ("require a feature include in 5.8 -- always false positive in non-GKI and GKI1 devices"), so your A<B records are Unavailable-class raw data, not verdicts. The non-gated AVC lookup-counter probe IS satisfied on this device (CONFIG_SECURITY_SELINUX_AVC_STATS=y) but hide-v8 is query-parity by design: /context node = pure stock passthrough (0/0), /access node runs the stock parser FIRST then rewrites (1/1), /proc/self/attr/current is unhooked (stock 1 lookup for every rejected write), and ksu types fail conversion identically to invalid types at the filtered type-table lookup. Do not add query-count-changing filters -- that is exactly the xxksu/df03912-vs-ab23091 class Duck scores.'
+              echo '- H3 Enforcing (paradox) = partially stock, partially unresolvable blind: stock sepolicy neverallows all_untrusted_apps selinuxfs:file read (app_neverallows.te), so app-blocked getenforce IS stock; Duck derives the mode label from the app_zygote carrier (r_dir_file(app_zygote, selinuxfs)) + the fake status page (enforcing=1, seq=0/policyload=0 -- your GOOD values). The paradox marker alone is presentation; the DANGER it rides needs the NEXT selinux.txt to attribute. Debug checklist for the next scan: capture the full Duck SELinux card + raw payload (NativeTest export), note WHICH sub-probe rows are non-clean (mount permissions, AVC counters A/B medians, audit integrity, status ABI), and re-run with managers frozen -- paradox flips between runs on a live policy would prove a reload-time window rather than a static divergence.'
+              echo '- H4 hide path unchanged: manager Hide SELinux stays the intended toggle path; kernel hide-v8 remains the source of the 0/0/1 status/access split and INVALID errno for ksu types; nothing in this build touches kernel/feature/selinux_hide.c, rules.c, services.c, selinuxfs hooks, or the umount gates (strict flag unused). Momo "SELinux rules are modified" stays secondary noise on any KSUN/hide stack and was not chased.'
+              echo '- What should change with THIS Image vs the last: nothing on-device by design (recon build, identical kernel behavior, same -banner-noat content); it exists to (a) document the residual attribution, (b) ship the strict insurance flag for a proven-causality A/B, (c) keep the CI/artifact chain green while the next Duck selinux.txt is collected.'
             fi
             if [ "${OSS_VANILLA:-false}" = "true" ]; then
               echo "Defconfig: $OSS_DEFCONFIG (OSS stock) plus board overrides only (KALLSYMS_ALL, MTK_COMBO_BT, camera/flashlight/MTK combo kept; no root hooks, kprobes off)"
