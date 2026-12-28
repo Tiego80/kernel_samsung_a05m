@@ -88,13 +88,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_procver_readable:
+        description: "Thin add-on (requires oss_cxf4_nomount140_banner_noat=true): apply scripts/oss-cxf4/proc-version-app-readability.patch --fuzz=0 -- the /proc/version inode is marked S_PRIVATE in proc_get_inode() under CONFIG_KSU_SUSFS_SPOOF_UNAME so normal app UIDs can read /proc/version (fixes Arundhara '/proc/version hidden' + non-OEM builder EACCES). Content stays the stock-parity susfs spoof banner; SELinux-hide v8, isolated umount/setresuid gates, NoMount pin and banner zero-@ policy untouched."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat && !inputs.oss_cxf4_procver_readable }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1300,7 +1305,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat || inputs.oss_cxf4_procver_readable }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1405,6 +1410,7 @@ jobs:
           OSS_SELINUX_RECON_INPUT: ${{ inputs.oss_cxf4_selinux_recon }}
           OSS_DUCK_STRICT_INPUT: ${{ inputs.oss_cxf4_duck_selinux_strict }}
           OSS_THIN140_INPUT: ${{ inputs.oss_cxf4_nomount140_banner_noat }}
+          OSS_PROCVER_INPUT: ${{ inputs.oss_cxf4_procver_readable }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1421,6 +1427,7 @@ jobs:
           echo "OSS_SELINUX_RECON=$OSS_SELINUX_RECON_INPUT" >> "$GITHUB_ENV"
           echo "OSS_DUCK_STRICT=$OSS_DUCK_STRICT_INPUT" >> "$GITHUB_ENV"
           echo "OSS_THIN140=$OSS_THIN140_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_PROCVER=$OSS_PROCVER_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1477,6 +1484,10 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_PROCVER_INPUT" = "true" ] && [ "$OSS_THIN140_INPUT" != "true" ]; then
+            echo "::error title=OSS CxF4 procver::oss_cxf4_procver_readable is a thin add-on -- requires oss_cxf4_nomount140_banner_noat=true (nomount-v1.4.0-banner-noat production path)"
+            exit 1
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1485,7 +1496,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT oss_cxf4_procver_readable=$OSS_PROCVER_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -3356,6 +3367,33 @@ jobs:
               echo '- KSUN isolated umount gate: is_isolated_process(new_uid) present in kernel/hook/setuid_hook.c after the edited 0002 uapi7 patch.'
             } >> "$report"
           fi
+          # Thin add-on (flag-gated): app-UID /proc/version readability on
+          # the nomount-v1.4.0-banner-noat path -- the same
+          # proc-version-app-readability.patch the Arundhara residual gate
+          # ships, WITHOUT the isolated-umount gates (thin strips those).
+          # SELinux-hide v8, isolated umount, setresuid gates, the NoMount
+          # pin and the banner zero-@ policy are untouched by this add-on.
+          if [ "${OSS_PROCVER:-false}" = "true" ]; then
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/proc-version-app-readability.patch") > "$RUNNER_TEMP/procver-readable-thin.log" 2>&1
+            pv_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/procver-readable-thin.log"
+            if (( pv_rc != 0 )); then
+              echo "::error title=OSS CxF4 procver::proc-version readability patch failed with exit $pv_rc"
+              exit 1
+            fi
+            if ! grep -q 'S_PRIVATE' "$OSS_ROOT/fs/proc/inode.c" || ! grep -q 'CONFIG_KSU_SUSFS_SPOOF_UNAME' "$OSS_ROOT/fs/proc/inode.c"; then
+              echo "::error title=OSS CxF4 procver::/proc/version S_PRIVATE readability gate missing from fs/proc/inode.c"
+              exit 1
+            fi
+            {
+              echo
+              echo '## /proc/version app-readability (thin add-on)'
+              echo
+              echo '- proc-version-app-readability.patch applied --fuzz=0: the root-owned "version" inode is marked S_PRIVATE in proc_get_inode() under CONFIG_KSU_SUSFS_SPOOF_UNAME -- LSM permission checks early-return for private inodes, so normal app UIDs read /proc/version (Arundhara "/proc/version hidden" + non-OEM builder EACCES fix). Content = the stock-parity susfs spoof banner; no DAC/sepolicy/other-node change.'
+            } >> "$report"
+          fi
           if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
             if grep -qF 'init_nsproxy' "$KSUN_DIR/kernel/feature/kernel_umount.c"; then
               echo "::error title=OSS CxF4 selinux::strict build still carries the kernel_umount app_zygote-guard relaxation"
@@ -4336,6 +4374,14 @@ jobs:
               echo '- Banner-noat gate passed: built vmlinux banner strings contain ZERO @ characters, no runner/ip-10- identity, android-build + abfarm tokens intact.'
             } >> "$report"
           fi
+          if [ "${OSS_PROCVER:-false}" = "true" ]; then
+            if ! grep -q 'S_PRIVATE' "$OSS_ROOT/fs/proc/inode.c" || ! grep -q 'CONFIG_KSU_SUSFS_SPOOF_UNAME' "$OSS_ROOT/fs/proc/inode.c"; then
+              fail_oss '/proc/version S_PRIVATE readability gate missing from the final tree (procver-readable thin add-on).'
+            fi
+            {
+              echo '- Procver-readable gate passed: version inode S_PRIVATE under CONFIG_KSU_SUSFS_SPOOF_UNAME present in the final fs/proc/inode.c.'
+            } >> "$report"
+          fi
 
           if [ "${OSS_WIFI_BT_FIX:-false}" = "true" ]; then
             {
@@ -4448,6 +4494,10 @@ jobs:
             artifact_name="$artifact_name-nomount-v1.4.0-banner-noat"
             zip_name="$zip_name-nomount-v1.4.0-banner-noat"
           fi
+          if [ "${OSS_PROCVER:-false}" = "true" ]; then
+            artifact_name="$artifact_name-procver-readable"
+            zip_name="$zip_name-procver-readable"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4559,7 +4609,12 @@ jobs:
             if [ "${OSS_THIN140:-false}" = "true" ]; then
               echo 'Thin upgrade build (baseline production path + exactly two deltas):'
               echo '- Delta 1 NoMount-Suite: pin d185507d7445ef882b42ab0a32587c5092c587d2 (engine 1.36.15, userspace zip 00_NoMount-Module-v1.3.222.zip) -> 2c40e31006932090a2d8b79abb8717ad0c1a7cfa / tag v1.4.0 (engine NM_MODULE_VERSION 1.36.17, userspace zip 00_NoMount-Module-v1.4.0.zip); in-tree hookless/ Prism only (CONFIG_NOMOUNT=y, nomount_init linked, engine version asserted in source AND built tree); integration/fionread/listxattr/C3 engine patches re-applied at --fuzz=0 (task_mmu hunk placed by the existing hand-insert path). No maxsteeel, no LKM (KPROBES off), no metamodule swap.'
-              echo '- Delta 2 banner: init/version.c separator user@host -> space only; KBUILD_BUILD_USER=android-build / KBUILD_BUILD_HOST=abfarm unchanged; no runner/ip-10- identity (CI-asserted on the built vmlinux). NOTE for this thin build: app-UID /proc/version readability matches the baseline (no S_PRIVATE procver patch -- that was an Arundhara-flag feature); the banner STRINGS themselves are what this delta changes.'
+              echo '- Delta 2 banner: init/version.c separator user@host -> space only; KBUILD_BUILD_USER=android-build / KBUILD_BUILD_HOST=abfarm unchanged; no runner/ip-10- identity (CI-asserted on the built vmlinux).'
+              if [ "${OSS_PROCVER:-false}" = "true" ]; then
+                echo '- Thin add-on procver-readable: proc-version-app-readability.patch applied --fuzz=0 -- /proc/version inode marked S_PRIVATE in proc_get_inode() under CONFIG_KSU_SUSFS_SPOOF_UNAME, so normal app UIDs read the banner (Arundhara "/proc/version hidden" + non-OEM builder EACCES fix); content stays the stock-parity susfs spoof banner; no DAC/sepolicy/other-node change; SELinux-hide v8, isolated umount/setresuid gates, NoMount pin and banner zero-@ policy unchanged.'
+              else
+                echo '- NOTE for this thin build: app-UID /proc/version readability matches the baseline (no S_PRIVATE procver patch -- that was an Arundhara-flag feature); the banner STRINGS themselves are what this delta changes.'
+              fi
               echo '- Baseline preservation, explicitly unchanged from the pre-Arundhara production build-info: SELinux-hide v8 timing-parity (ZERO edits to selinux_hide/rules/services/selinuxfs hooks/setprocattr/access-context nodes; no selinux_recon or duck_selinux_strict content); isolated-umount experiments EXCLUDED (the applied 0002 uapi7 patch had its setresuid is_isolated_process gate lines and the kernel_umount.c app_zygote-guard hunk stripped at CI time, checksum re-pinned, CI-asserted absent from the linked KSUN tree); SUSFS v2.4.0 full gate set, gapfill (IKCONFIG scrub, listxattr parity, ENABLE_LOG=n, priority/cgroup wiring, uname/version parity), C3 EROFS per-entry d_off, C6 loop sysfs hide -- all as baseline.'
               echo '- Platform constants: KSUN legacy pin aff55cb161b41be6668079b32db9b8609c7640fa, UAPI 7, reported version 33337, CONFIG_KSU_MANUAL_HOOK=y, KPROBES off; manager pairing KernelSU_Next dev@32cfed95 / versionCode 33768 (UAPI 7, NOT 33355); clang r383902; a05m_defconfig + production overrides; G85 connectivity port + CXF4 overlay ran unconditionally (CI marker + CONFIG_MTK_COMBO_BT=y gate); ro.boot.vbmeta.digest untouched.'
               echo '- On-device validation NOT claimed: flash, pair 00_NoMount-Module-v1.4.0.zip (remove other metamodules), then re-run Duck (kernel @mention expected to stay cleared via banner strings) and Honeypot; report results before any further kernel work.'
