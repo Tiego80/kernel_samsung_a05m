@@ -25,7 +25,7 @@ NOVA_UAPI_EXPECT="6"
 COMPAT_SHIM_PATCH="$PATCH_DIR/nova-0001-compat-shim.patch"
 V8_PORT_PATCH="$PATCH_DIR/nova-0002-selinux-hide-v8-port.patch"
 COMPAT_SHIM_PATCH_SHA="7ec0c94f17b38d1e9bbe3b43719a4b4aeef6dfb8674cdef71f26246e54c41dac"
-V8_PORT_PATCH_SHA="08941fad5a6040c2849d1cd251c73462c0ca1cffe65e1f101968769fb7d477be"
+V8_PORT_PATCH_SHA="1b93438b8e1f597655d73fd7ad8d2c0dccd2e6acb1a03af5ffa47baaee67ac7b"
 
 if [[ ! -f "$COMPAT_SHIM_PATCH" || ! -f "$V8_PORT_PATCH" ]]; then
   echo "Pinned SukiSU-Nova integration patches are missing from $PATCH_DIR" >&2
@@ -205,7 +205,9 @@ if ! grep -Fq 'mutex_lock(KSU_SELINUX_STATUS_LOCK)' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'tclass, 1, &avd, GFP_KERNEL' "$SELINUX_HIDE_SOURCE" || \
    grep -Fq 'ksu_selinux_hide_validate_context' "$SELINUX_HIDE_SOURCE" || \
    ! grep -Fq 'if (ksu_selinux_hide_backup_policy(db))' "$SELINUX_RULES_SOURCE" || \
-   ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$NOVA_KERNEL/selinux/selinux.c"; then
+   ! grep -Fq 'ksu_selinux_hide_trusted_context_to_secid(' "$NOVA_KERNEL/selinux/selinux.c" || \
+   grep -Fq 'static int sepol_expected_argc(u32 cmd)' "$SELINUX_RULES_SOURCE" || \
+   ! grep -Fq 'ksu_access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))' "$NOVA_KERNEL/extension/kpm/kpm.c"; then
   echo "SukiSU-Nova SELinux-hide v8 full status/access/context and trusted SID-setup port is missing" >&2
   exit 1
 fi

@@ -1,3 +1,16 @@
+diff --git a/kernel/extension/kpm/kpm.c b/kernel/extension/kpm/kpm.c
+index 5735c2d3..b7debdf4 100644
+--- a/kernel/extension/kpm/kpm.c
++++ b/kernel/extension/kpm/kpm.c
+@@ -179,7 +179,7 @@ int do_kpm(void __user *arg)
+     int result;
+     /* Called only through the manager_or_root-authorized extension ioctl. */
+     if (copy_from_user(&cmd, arg, sizeof(cmd))) return -EFAULT;
+-    if (!access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))) return -EFAULT;
++    if (!ksu_access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))) return -EFAULT;
+     result = handle_kpm(&cmd);
+     return copy_to_user(u64_to_user_ptr(cmd.result_code), &result, sizeof(result)) ? -EFAULT : 0;
+ }
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
 index ca0c04ac..5d59c230 100644
 --- a/kernel/feature/selinux_hide.c
@@ -1930,7 +1943,7 @@ index 5a043710..49d87fa8 100644
  void ksu_selinux_hide_handle_post_fs_data();
  
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 6f73a740..9137f09a 100644
+index 6f73a740..55350c58 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -211,7 +211,12 @@ out_unlock:
@@ -1947,6 +1960,16 @@ index 6f73a740..9137f09a 100644
      rwlock_t *lock = ksu_get_policy_rwlock();
      if (!lock)
          goto do_stop_machine;
+@@ -336,7 +341,8 @@ static int sepol_require_not_all(const char *value, const char *name)
+     return -EINVAL;
+ }
+ 
+-static int sepol_expected_argc(u32 cmd)
++/* A05m: non-static to match the v8 selinux_hide.h declaration. */
++int sepol_expected_argc(u32 cmd)
+ {
+     switch (cmd) {
+     case KSU_SEPOLICY_CMD_NORMAL_PERM:
 diff --git a/kernel/selinux/selinux.c b/kernel/selinux/selinux.c
 index 8c6d215a..cea0e3e1 100644
 --- a/kernel/selinux/selinux.c
