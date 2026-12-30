@@ -134,10 +134,10 @@ index 60bc7655..cdab0fdb 100644
  
 diff --git a/kernel/nova_compat.c b/kernel/nova_compat.c
 new file mode 100644
-index 00000000..1ca7e095
+index 00000000..ef317dd4
 --- /dev/null
 +++ b/kernel/nova_compat.c
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,353 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * A05m compat bridge for SukiSU-Nova on Linux 4.19 (non-GKI, manual hooks).
@@ -177,6 +177,24 @@ index 00000000..1ca7e095
 +#include "feature/sucompat.h"
 +#include "sulog/event.h"
 +#include "nova_compat.h"
++
++/*
++ * Forward prototypes for the 4.19/production-parity compat symbols defined at
++ * the bottom of this file. nova_compat.c is included into the ksu_main.c
++ * single translation unit before sucompat/ksud/sulog, and its own ksud-probe
++ * path uses ksu_filp_open_compat above the tail definitions -- without these
++ * prototypes the first use is an implicit (int-returning) declaration and the
++ * later definition becomes a conflicting-types error.
++ */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0) &&                               \
++    !defined(CONFIG_IS_HW_HISI) && !defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
++struct file *ksu_filp_open_compat(const char *filename, int flags, umode_t mode);
++#endif
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) &&                                 \
++    !defined(KSU_HAS_STRNCPY_FROM_USER_NOFAULT)
++long strncpy_from_user_nofault(char *dst, const void __user *unsafe_addr,
++                               long count);
++#endif
 +
 +/* Committed fs/read_write.c gates ksu_handle_sys_read() on this flag. */
 +bool ksu_init_rc_hook __read_mostly = true;
