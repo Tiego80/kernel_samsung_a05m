@@ -1,8 +1,20 @@
 diff --git a/kernel/Makefile b/kernel/Makefile
-index bbbcbde8..b89bd066 100644
+index bbbcbde8..7e16656b 100644
 --- a/kernel/Makefile
 +++ b/kernel/Makefile
-@@ -78,9 +78,11 @@ $(shell cd $(KSU_SRC) 2>/dev/null && [ -f ../.git/shallow ] && $(GIT_BIN) fetch
+@@ -22,7 +22,10 @@ MDIR    := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+ 
+ # ===== preinit runner =====
+ KSU_UAPI_INC := $(objtree)/usr/include
+-ifneq ($(wildcard $(KSU_UAPI_INC)/linux/unistd.h),)
++# A05m: the nolibc preinit runner needs clone3 and uapi/linux/mount.h, both
++# absent on Linux 4.19; force the no-preinit mode (production KSUN parity --
++# no preinit surface in the KSUN build either).
++ifeq ($(KSU_PREINIT_FORCE_DISABLE),)
+ ksu-y += preinit/preinit.o preinit/blob.o
+ 
+ KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) -std=gnu11 -Os -Wall \
+@@ -78,9 +81,11 @@ $(shell cd $(KSU_SRC) 2>/dev/null && [ -f ../.git/shallow ] && $(GIT_BIN) fetch
  GITHUB_API_BASE  := https://api.github.com/repos/$(REPO_OWNER)/$(REPO_NAME)
  KSU_GITHUB_VER   := $(shell $(CURL_BIN) -s "$(GITHUB_API_BASE)/releases/latest" 2>/dev/null | grep '"tag_name":' | sed -E 's/.*"v?([^"]+)".*/\1/')
  GITHUB_COMMITS   := $(shell $(CURL_BIN) -sI "$(GITHUB_API_BASE)/commits?sha=$(REPO_BRANCH)&per_page=1" 2>/dev/null | grep -i "link:" | sed -n 's/.*page=\([0-9]*\)>; rel="last".*/\1/p')
