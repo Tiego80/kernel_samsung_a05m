@@ -1,6 +1,6 @@
 # SukiSU-Nova build for Galaxy A05 (SM-A055F) — s20 session
 
-**Status: CI build `52838349264` in flight. Artifact: `samsung-a05m-OSS-CXF4-sukisu-nova-4bec532d-susfs-v2.4.0-hide-v8-port`.**
+**Status: CI GREEN — run `52861551640` (SUCCESS), artifact `samsung-a05m-OSS-CXF4-sukisu-nova-4bec532d-susfs-v2.4.0-hide-v8-port` (id `18287384570`, ~29.5 MB).**
 This Image replaces the KernelSU-Next driver with SukiSU-Nova (builtin pin `4bec532d`) on the
 same proven base: OSS `A055FXXS5CXF4` + CXF4 overlay + G85-JDM connectivity + SUSFS v2.4.0 +
 SELinux-hide v8 (ported). Zero kernel-tree edits were made for this port.
@@ -51,6 +51,39 @@ The committed kernel tree speaks `char __user*` manual-hook signatures; Nova's h
 - Input / reboot call sites are native to Nova (signatures matched). setresuid runs through
   Nova's LSM hook.
 
+## 4.19 bring-up fixes (s20 CI chain, runs `52838349264`→`52861551640`)
+
+Nova builtin had never been compiled on 4.19; seven CI iterations surfaced and fixed:
+
+1. **Call-site fixups**: the Nova flow uses the DEFAULT `apply-hook-fixups.py` mode
+   (production `char __user*` ABI) — the shim bridges that ABI; Nova's own SUSFS-Inline
+   sites are wrong for this tree.
+2. **Setup location**: `setup-sukisu-nova.sh` is copied into `$OSS_ROOT/scripts/kernelsu`
+   and invoked there (it computes ROOT from its own path, like KSUN production).
+3. **`linux/static_call.h`** (5.10+) in `kernel_includes.h` → `≥5.10` guard.
+4. **Preinit runner forced OFF**: Nova auto-enables its nolibc preinit runner when
+   `usr/include` exists; the runner needs clone3 + uapi `linux/mount.h` (5.11+). The
+   Makefile condition is now a never-true literal (`ifeq (preinit_disabled_on_419,y)`)
+   → `KSU_NO_PREINIT` (production KSUN parity: no preinit surface either).
+5. **`sepol_expected_argc`** dropped to non-static in `rules.c` (v8 `selinux_hide.h`
+   declares it non-static); **`kpm.c` do_kpm** uses `ksu_access_ok` (2-arg `access_ok`
+   is the 5.x form).
+6. **AVC supercall guard**: Nova's `dispatch.c` `CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING`
+   case wrapped in `#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING` (KSUN does the same).
+7. **Missing driver Kconfig symbols added** (`kernel/Kconfig` in 0001): the committed
+   kernel references three `CONFIG_KSU_*` symbols defined by the *driver* Kconfig, and
+   Nova defines none of them — the defconfig values were silently dropped:
+   - `KSU_MANUAL_HOOK` (defconfig `=y`) — guards **every** committed manual-hook call
+     site; without it all hooks would have compiled out silently.
+   - `KSU_SELINUX_419_POLICY_LOCK` (`default y`) — 4.19 in-place policy model
+     (mirrors the official-KSU susfs patch).
+   - `KSU_SUSFS_AVC_LOG_SPOOFING` (defconfig `=y`) — gates the `fs/susfs.c` AVC block
+     + manager toggle; CI gate expects `susfs_set_avc_log_spoofing` in vmlinux.
+8. **4.19 compat symbols in `nova_compat.c`** (with forward prototypes): plain
+   `ksu_filp_open_compat` wrapper (production KSUN's unconditional form) and raw
+   `strncpy_from_user_nofault` (set_fs path pre-5.8) — referenced by the bridge/sulog
+   but only compiled by Nova's `kernel_compat.h` for <4.10/HISI/WORKAROUND configs.
+
 ## SELinux-hide v8 port (`nova-0002-selinux-hide-v8-port.patch`)
 
 - `feature/selinux_hide.{c,h}` replaced with the production engine (**byte-identical**; only
@@ -70,7 +103,8 @@ The committed kernel tree speaks `char __user*` manual-hook signatures; Nova's h
 ## Reproducibility
 
 - Setup: `scripts/kernelsu/setup-sukisu-nova.sh` (SHA-pinned patches
-  `f6023104…` / `08941fad…`, full marker battery, refuses shallow/wrong-pin/wrong-UAPI).
+  `e7b9a1d8…` = 0001 compat-shim+Kconfig / `1b93438b…` = 0002 v8 port, full marker
+  battery, refuses shallow/wrong-pin/wrong-UAPI).
 - Nova Makefile queried GitHub for the commit count and release tag at build time; both are
   pinned (`LOCAL_COUNT := $(git_commit_count)`, `VERSION_TAG := 3.0.0`) so artifact identity
   cannot drift with upstream.
