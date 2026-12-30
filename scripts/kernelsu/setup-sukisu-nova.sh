@@ -24,7 +24,7 @@ NOVA_VERSION="30691"
 NOVA_UAPI_EXPECT="6"
 COMPAT_SHIM_PATCH="$PATCH_DIR/nova-0001-compat-shim.patch"
 V8_PORT_PATCH="$PATCH_DIR/nova-0002-selinux-hide-v8-port.patch"
-COMPAT_SHIM_PATCH_SHA="a041374c7391b908c133a731b630c9c935ba05bcd472e14f212a862658676652"
+COMPAT_SHIM_PATCH_SHA="a5745c1d7dc76ec166ba11ab448597ed01a75b1d4c53fe9b04386a49ba21d8d8"
 V8_PORT_PATCH_SHA="1b93438b8e1f597655d73fd7ad8d2c0dccd2e6acb1a03af5ffa47baaee67ac7b"
 
 if [[ ! -f "$COMPAT_SHIM_PATCH" || ! -f "$V8_PORT_PATCH" ]]; then
@@ -154,7 +154,10 @@ if ! grep -Fq '#include "nova_compat.c"' "$NOVA_KERNEL/ksu_main.c" || \
    ! grep -Fq 'int ksu_handle_faccessat_nova(int *dfd, struct filename **filename' "$NOVA_KERNEL/feature/sucompat.c" || \
    ! grep -Fq 'extern bool ksu_late_loaded;' "$NOVA_KERNEL/include/ksu.h" || \
    ! grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$NOVA_KERNEL/kernel_includes.h" || \
-   ! grep -Fq 'ifeq (preinit_disabled_on_419,y)' "$NOVA_KERNEL/Makefile"; then
+   ! grep -Fq 'ifeq (preinit_disabled_on_419,y)' "$NOVA_KERNEL/Makefile" || \
+   ! grep -Fq '#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING' "$NOVA_KERNEL/supercall/dispatch.c" || \
+   ! grep -Fq 'long strncpy_from_user_nofault(char *dst' "$NOVA_KERNEL/nova_compat.c" || \
+   ! grep -Fq 'struct file *ksu_filp_open_compat(const char *filename' "$NOVA_KERNEL/nova_compat.c"; then
   echo "SukiSU-Nova shim wiring (ksu_main/ksud/sucompat/ksu.h) is missing" >&2
   exit 1
 fi

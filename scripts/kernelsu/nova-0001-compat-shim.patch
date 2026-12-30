@@ -134,10 +134,10 @@ index 60bc7655..cdab0fdb 100644
  
 diff --git a/kernel/nova_compat.c b/kernel/nova_compat.c
 new file mode 100644
-index 00000000..4982ca93
+index 00000000..1ca7e095
 --- /dev/null
 +++ b/kernel/nova_compat.c
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,335 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +/*
 + * A05m compat bridge for SukiSU-Nova on Linux 4.19 (non-GKI, manual hooks).
@@ -169,6 +169,7 @@ index 00000000..4982ca93
 +#include <linux/uaccess.h>
 +#include <linux/version.h>
 +
++#include <linux/fdtable.h>
 +#include "kernel_compat.h"
 +#include "include/util.h"
 +#include "policy/allowlist.h"
@@ -416,6 +417,62 @@ index 00000000..4982ca93
 +
 +    return 0;
 +}
++
++/*
++ * 4.19/production-parity compat symbols.
++ *
++ * Production KernelSU-Next defines these in kernel/compat/kernel_compat.c
++ * unconditionally; upstream Nova's kernel_compat.h only compiles its variants
++ * for <4.10 / HISI / KSU_ALLOWLIST_WORKAROUND configurations, so on 4.19 the
++ * references from the manual-hook bridge and sulog would be undefined.
++ */
++
++/* Production-parity plain filp_open wrapper (ref-ksun kernel_compat.c:13). */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0) &&                             \
++    !defined(CONFIG_IS_HW_HISI) && !defined(CONFIG_KSU_ALLOWLIST_WORKAROUND)
++struct file *ksu_filp_open_compat(const char *filename, int flags, umode_t mode)
++{
++    return filp_open(filename, flags, mode);
++}
++#endif
++
++/*
++ * Raw strncpy_from_user_nofault for pre-5.8 kernels (the helper appeared in
++ * 5.8 as strncpy_from_user_nofault; 5.3..5.7 shipped it as
++ * strncpy_from_unsafe_user). Mirrors production KernelSU-Next
++ * kernel/compat/kernel_compat.c.
++ */
++#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0) &&                               \
++    !defined(KSU_HAS_STRNCPY_FROM_USER_NOFAULT)
++long strncpy_from_user_nofault(char *dst, const void __user *unsafe_addr,
++                               long count)
++{
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 3, 0)
++    return strncpy_from_unsafe_user(dst, unsafe_addr, count);
++#else
++    mm_segment_t old_fs = get_fs();
++    long ret;
++
++    if (unlikely(count <= 0))
++        return 0;
++
++    set_fs(USER_DS);
++    pagefault_disable();
++    ret = strncpy_from_user(dst, unsafe_addr, count);
++    pagefault_enable();
++    set_fs(old_fs);
++
++    if (ret >= count) {
++        ret = count;
++        dst[ret - 1] = '\0';
++    } else if (ret > 0) {
++        ret++;
++    }
++
++    return ret;
++#endif
++}
++#endif
 diff --git a/kernel/nova_compat.h b/kernel/nova_compat.h
 new file mode 100644
 index 00000000..a76ad03f
@@ -494,3 +551,19 @@ index 930aa461..60d425d9 100644
  {
      struct file *file = fget(fd);
      if (file) {
+diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
+index 8e9f13da..e5d7c0a8 100644
+--- a/kernel/supercall/dispatch.c
++++ b/kernel/supercall/dispatch.c
+@@ -479,9 +479,11 @@ int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user
+             susfs_set_priority_uid_filter(arg);
+             return 0;
+ #endif // #ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
++#ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+         case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:
+             susfs_set_avc_log_spoofing(arg);
+             return 0;
++#endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+         case CMD_SUSFS_SHOW_ENABLED_FEATURES:
+             susfs_get_enabled_features(arg);
+             return 0;
