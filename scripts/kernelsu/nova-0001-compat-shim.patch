@@ -1,5 +1,5 @@
 diff --git a/kernel/Makefile b/kernel/Makefile
-index bbbcbde8..7e16656b 100644
+index bbbcbde8..fd352f8e 100644
 --- a/kernel/Makefile
 +++ b/kernel/Makefile
 @@ -22,7 +22,10 @@ MDIR    := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
@@ -10,7 +10,7 @@ index bbbcbde8..7e16656b 100644
 +# A05m: the nolibc preinit runner needs clone3 and uapi/linux/mount.h, both
 +# absent on Linux 4.19; force the no-preinit mode (production KSUN parity --
 +# no preinit surface in the KSUN build either).
-+ifeq ($(KSU_PREINIT_FORCE_DISABLE),)
++ifeq (preinit_disabled_on_419,y) # never true: force KSU_NO_PREINIT
  ksu-y += preinit/preinit.o preinit/blob.o
  
  KSU_RUNNER_CFLAGS := $(CLANG_FLAGS) -std=gnu11 -Os -Wall \
