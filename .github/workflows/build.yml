@@ -1944,9 +1944,13 @@ jobs:
           if [ "${OSS_BAKASU:-false}" = "true" ]; then
             fixup_args+=(bakasu)
           fi
-          if [ "${OSS_NOVA:-false}" = "true" ]; then
-            fixup_args+=(nova)
-          fi
+          # A05m s20: SukiSU-Nova uses the DEFAULT (KSUN production) fixups.
+          # The committed kernel tree must end up byte-identical to the
+          # production call-site ABI (char __user*, CONFIG_KSU_MANUAL_HOOK
+          # guards intact) because kernel/nova_compat.c bridges exactly that
+          # ABI onto Nova's handlers; the old nova mode (SUSFS-Inline struct
+          # filename call sites + relaxed guards) belongs to the rejected
+          # builtin-new pin.
           if [ "${OSS_FINASU:-false}" = "true" ]; then
             fixup_args+=(finasu)
           fi
