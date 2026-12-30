@@ -2288,8 +2288,14 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           export NOVA_DIR="$RUNNER_TEMP/sukisu_nova"
           echo "NOVA_DIR=$NOVA_DIR" >> "$GITHUB_ENV"
-          export OSS_ROOT="$GITHUB_WORKSPACE"
-          bash scripts/kernelsu/setup-sukisu-nova.sh 2>&1 | tee out/nova-setup.log
+          # Run the setup against the extracted OSS tree: like the KSUN setup,
+          # the script computes ROOT from its own location, so it must live
+          # inside $OSS_ROOT to relink drivers/kernelsu there and to run the
+          # kernel-tree battery against the real build tree.
+          mkdir -p "$OSS_ROOT/scripts/kernelsu"
+          cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/setup-sukisu-nova.sh" "$OSS_ROOT/scripts/kernelsu/"
+          cp -f "$GITHUB_WORKSPACE/scripts/kernelsu/nova-000"*.patch "$OSS_ROOT/scripts/kernelsu/"
+          bash "$OSS_ROOT/scripts/kernelsu/setup-sukisu-nova.sh" 2>&1 | tee out/nova-setup.log
           pin_sha="$(git -C "$NOVA_DIR" rev-parse HEAD)"
           nova_version="$(cd "$NOVA_DIR" && echo $((30000 + $(git rev-list --count main) - 4001)))"
           {
