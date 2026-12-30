@@ -1,3 +1,52 @@
+diff --git a/kernel/Kconfig b/kernel/Kconfig
+index 5eb19634..f4b44f78 100644
+--- a/kernel/Kconfig
++++ b/kernel/Kconfig
+@@ -8,6 +8,14 @@ config KSU
+ 	  To compile as a module, choose M here: the
+ 	  module will be called kernelsu.
+ 
++config KSU_SELINUX_419_POLICY_LOCK
++	bool
++	depends on KSU && SECURITY_SELINUX
++	default y
++	help
++	  Serialize KernelSU's Linux 4.19 policydb replacement with SELinux policy
++	  reloads and boolean updates. Required by the 4.19 in-place policy model.
++
+ config KSU_FEATURE_ADBROOT
+ 	bool "KernelSU ADB Root feature"
+ 	depends on KSU
+@@ -15,6 +23,12 @@ config KSU_FEATURE_ADBROOT
+ 	help
+ 	  Build KernelSU's adb root feature.
+ 
++config KSU_MANUAL_HOOK
++	bool "KernelSU manual hook mode."
++	depends on KSU && KSU != m
++	default y if !KPROBES
++	default n
++
+ config KSU_DEBUG
+ 	bool "KernelSU debug mode"
+ 	depends on KSU
+@@ -86,6 +100,16 @@ config KSU_SUSFS_ENABLE_LOG
+ 	help
+ 	  - Allow logging susfs log to kernel, uncheck it to completely disable all susfs log.
+ 
++config KSU_SUSFS_AVC_LOG_SPOOFING
++	bool "Spoof KernelSU domain in SELinux AVC audit messages"
++	depends on KSU_SUSFS && SECURITY_SELINUX && PROC_FS
++	default n
++	help
++	  - Spoof the KernelSU domain in SELinux AVC audit messages.
++	  - The a05m defconfig enables this (CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y);
++	    the committed fs/susfs.c AVC block and the manager supercall toggle
++	    gate on it.
++
+ config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+ 	bool "Enable to automatically hide ksu and susfs symbols from /proc/kallsyms"
+ 	depends on KSU_SUSFS
 diff --git a/kernel/Makefile b/kernel/Makefile
 index bbbcbde8..fd352f8e 100644
 --- a/kernel/Makefile
