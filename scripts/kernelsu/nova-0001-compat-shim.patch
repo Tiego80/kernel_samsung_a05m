@@ -68,6 +68,20 @@ index 1d6eddd8..51397b3c 100644
  
  static inline int startswith(char *s, char *prefix)
  {
+diff --git a/kernel/kernel_includes.h b/kernel/kernel_includes.h
+index 422fde3d..a5168fa1 100644
+--- a/kernel/kernel_includes.h
++++ b/kernel/kernel_includes.h
+@@ -73,7 +73,9 @@
+ #include <linux/vmalloc.h>
+ #include <linux/tty.h>
+ #include <linux/kref.h>
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)
+ #include <linux/static_call.h>
++#endif
+ #include "arch.h"
+ #ifdef CONFIG_KSU_SUSFS
+ #include <linux/susfs.h>
 diff --git a/kernel/ksu_main.c b/kernel/ksu_main.c
 index 60bc7655..cdab0fdb 100644
 --- a/kernel/ksu_main.c

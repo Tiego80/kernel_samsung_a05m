@@ -24,7 +24,7 @@ NOVA_VERSION="30691"
 NOVA_UAPI_EXPECT="6"
 COMPAT_SHIM_PATCH="$PATCH_DIR/nova-0001-compat-shim.patch"
 V8_PORT_PATCH="$PATCH_DIR/nova-0002-selinux-hide-v8-port.patch"
-COMPAT_SHIM_PATCH_SHA="f6023104b48b705f5c7305db3573f9738bb7e072d18b758ab4d199a79b4519da"
+COMPAT_SHIM_PATCH_SHA="7ec0c94f17b38d1e9bbe3b43719a4b4aeef6dfb8674cdef71f26246e54c41dac"
 V8_PORT_PATCH_SHA="08941fad5a6040c2849d1cd251c73462c0ca1cffe65e1f101968769fb7d477be"
 
 if [[ ! -f "$COMPAT_SHIM_PATCH" || ! -f "$V8_PORT_PATCH" ]]; then
@@ -152,7 +152,8 @@ if ! grep -Fq '#include "nova_compat.c"' "$NOVA_KERNEL/ksu_main.c" || \
    ! grep -Fq 'ksu_selinux_hide_handle_second_stage();' "$NOVA_KERNEL/runtime/ksud.c" || \
    ! grep -Fq 'A05m: v8 SELinux-hide runs on 4.19 too' "$NOVA_KERNEL/runtime/ksud.c" || \
    ! grep -Fq 'int ksu_handle_faccessat_nova(int *dfd, struct filename **filename' "$NOVA_KERNEL/feature/sucompat.c" || \
-   ! grep -Fq 'extern bool ksu_late_loaded;' "$NOVA_KERNEL/include/ksu.h"; then
+   ! grep -Fq 'extern bool ksu_late_loaded;' "$NOVA_KERNEL/include/ksu.h" || \
+   ! grep -Fq 'KERNEL_VERSION(5, 10, 0)' "$NOVA_KERNEL/kernel_includes.h"; then
   echo "SukiSU-Nova shim wiring (ksu_main/ksud/sucompat/ksu.h) is missing" >&2
   exit 1
 fi
