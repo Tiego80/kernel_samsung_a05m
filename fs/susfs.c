@@ -2006,6 +2006,8 @@ static const struct file_operations susfs_avc_log_spoof_proc_ops = {
 	.llseek = seq_lseek,
 	.release = single_release,
 };
+#endif /* CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC -- proc fops block ends here;
+	* the manager supercall implementation below stays compiled in. */
 
 void susfs_set_avc_log_spoofing(void __user **user_info)
 {
@@ -2032,13 +2034,14 @@ out_copy_to_user:
 	SUSFS_LOGI("CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> ret: %d\n", info.err);
 }
 
+#ifdef CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC
 static void susfs_register_avc_log_spoof_proc(void)
 {
 	if (!proc_create("susfs_avc_spoof", 0600, NULL,
 			 &susfs_avc_log_spoof_proc_ops))
 		pr_warn("susfs: failed to create /proc/susfs_avc_spoof\n");
 }
-#endif /* CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC */
+#endif /* CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC -- node registration only */
 #endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 
 /* get susfs enabled features */
