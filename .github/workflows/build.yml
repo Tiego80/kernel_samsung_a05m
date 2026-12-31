@@ -98,13 +98,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_nomount_latest:
+        description: "NoMount-Suite Prism engine bump to the LATEST upstream release on the thin production path (requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true, oss_cxf4_stealth_gapfill=true, oss_cxf4_stealth_c3_c6=true AND oss_cxf4_nomount140_banner_noat=true): pin d185507/2c40e31 (engine 1.36.15/1.36.17) -> 46cdd28884f0db433a3549a87aae53aec3ea83b0 = tag v1.4.2 (engine NM_MODULE_VERSION 1.36.19, userspace zip 00_NoMount-Module-v1.4.2.zip; PR #129 ghost: conceal what HMA hides from hide-listed apps). Suite-shipped integration/fionread patches are byte-identical to v1.4.0 (verified); our erofs-dirent parity patch applies --fuzz=0 at +15 offset; listxattr parity anchors unchanged. Momo-safe pairing enforced: REFUSES oss_cxf4_procver_readable (no S_PRIVATE on /proc/version -- with procver Momo reports 'SELinux rules are modified'; without it the Momo SELinux card stayed clean) and asserts the procver markers ABSENT from fs/proc/inode.c. Requires oss_cxf4_gap9_maple_detect for the Maple susfs_nodes fix in the same Image."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat && !inputs.oss_cxf4_procver_readable && !inputs.oss_cxf4_gap9_maple_detect }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat && !inputs.oss_cxf4_procver_readable && !inputs.oss_cxf4_gap9_maple_detect && !inputs.oss_cxf4_nomount_latest }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1310,7 +1315,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat || inputs.oss_cxf4_procver_readable || inputs.oss_cxf4_gap9_maple_detect }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat || inputs.oss_cxf4_procver_readable || inputs.oss_cxf4_gap9_maple_detect || inputs.oss_cxf4_nomount_latest }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1417,6 +1422,7 @@ jobs:
           OSS_THIN140_INPUT: ${{ inputs.oss_cxf4_nomount140_banner_noat }}
           OSS_PROCVER_INPUT: ${{ inputs.oss_cxf4_procver_readable }}
           OSS_GAP9_INPUT: ${{ inputs.oss_cxf4_gap9_maple_detect }}
+          OSS_NOMOUNT_LATEST_INPUT: ${{ inputs.oss_cxf4_nomount_latest }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1435,6 +1441,7 @@ jobs:
           echo "OSS_THIN140=$OSS_THIN140_INPUT" >> "$GITHUB_ENV"
           echo "OSS_PROCVER=$OSS_PROCVER_INPUT" >> "$GITHUB_ENV"
           echo "OSS_GAP9=$OSS_GAP9_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_NOMOUNT_LATEST=$OSS_NOMOUNT_LATEST_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1505,6 +1512,24 @@ jobs:
               exit 1
             fi
           fi
+          if [ "$OSS_NOMOUNT_LATEST_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ] || [ "$OSS_C3C6_INPUT" != "true" ] || [ "$OSS_THIN140_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 nomount-latest::requires the full thin production chain (uapi7+nomount+gapfill+c3c6+nomount140-banner-noat)"
+              exit 1
+            fi
+            if [ "$OSS_GAP9_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 nomount-latest::requires oss_cxf4_gap9_maple_detect=true (Maple susfs_nodes fix ships in the same Image)"
+              exit 1
+            fi
+            if [ "$OSS_PROCVER_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 nomount-latest::REFUSES oss_cxf4_procver_readable -- Momo-safe baseline (procver S_PRIVATE on /proc/version trips Momo 'SELinux rules are modified'; Arundhara /proc/version may still warn)"
+              exit 1
+            fi
+            if [ "$OSS_ARUNDHARA_INPUT" = "true" ] || [ "$OSS_BANNER_NOAT_INPUT" = "true" ] || [ "$OSS_SELINUX_RECON_INPUT" = "true" ] || [ "$OSS_DUCK_STRICT_INPUT" = "true" ] || [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 nomount-latest::refuses arundhara/banner-noat/selinux-recon/duck-selinux-strict and bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1513,7 +1538,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT oss_cxf4_procver_readable=$OSS_PROCVER_INPUT oss_cxf4_gap9_maple_detect=$OSS_GAP9_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT oss_cxf4_procver_readable=$OSS_PROCVER_INPUT oss_cxf4_gap9_maple_detect=$OSS_GAP9_INPUT oss_cxf4_nomount_latest=$OSS_NOMOUNT_LATEST_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -2061,7 +2086,7 @@ jobs:
           sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
-            sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            sed -i "0,/SUSFS_PATCH_SHA=\"db3b8c8bf2be528c7d64c2f53d079745e889ae1988b1aa1c5888cfbe52bbbb49\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
             grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 thin::thin checksum re-pin failed"; exit 1; }
             echo "Thin baseline: isolated hunks stripped, setup checksum re-pinned to $newsha"
           fi
@@ -2086,7 +2111,7 @@ jobs:
           sys.exit(0)
           PYEOF
             newsha="$(sha256sum "$OSS_ROOT/scripts/kernelsu/0002-susfs-v2.4.0-ksun-integration-uapi7.patch" | awk '{print $1}')"
-            sed -i "0,/SUSFS_PATCH_SHA=\"63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
+            sed -i "0,/SUSFS_PATCH_SHA=\"db3b8c8bf2be528c7d64c2f53d079745e889ae1988b1aa1c5888cfbe52bbbb49\"/s//SUSFS_PATCH_SHA=\"$newsha\"/" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh"
             grep -q "SUSFS_PATCH_SHA=\"$newsha\"" "$OSS_ROOT/scripts/kernelsu/setup-kernelsu.sh" || { echo "::error title=OSS CxF4 selinux::strict checksum re-pin failed"; exit 1; }
             echo "Duck SELinux strict: kernel_umount.c relaxation hunk stripped, setup checksum re-pinned to $newsha"
           fi
@@ -3128,7 +3153,13 @@ jobs:
           report="$GITHUB_WORKSPACE/oss-report.md"
           export SUITE_DIR="$RUNNER_TEMP/nomount-suite"
           echo "SUITE_DIR=$SUITE_DIR" >> "$GITHUB_ENV"
-          if [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
+          if [ "${OSS_ARUNDHARA:-false}" = "true" ]; then
+            expect_sha="2c40e31006932090a2d8b79abb8717ad0c1a7cfa"
+          elif [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ]; then
+            # NoMount-Suite v1.4.2 (latest release tag; main tip 60010a76 is a
+            # README-only commit ahead). Engine NM_MODULE_VERSION 1.36.19.
+            expect_sha="46cdd28884f0db433a3549a87aae53aec3ea83b0"
+          elif [ "${OSS_THIN140:-false}" = "true" ]; then
             expect_sha="2c40e31006932090a2d8b79abb8717ad0c1a7cfa"
           else
             expect_sha="d185507d7445ef882b42ab0a32587c5092c587d2"
@@ -3148,6 +3179,10 @@ jobs:
           done
           if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
             echo "::error title=OSS CxF4 NoMount::v1.4.0 engine version assert failed (want NM_MODULE_VERSION \"1.36.17\")"
+            exit 1
+          fi
+          if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.19"' "$SUITE_DIR/hookless/src/nomount.h"; then
+            echo "::error title=OSS CxF4 NoMount::v1.4.2 engine version assert failed (want NM_MODULE_VERSION \"1.36.19\")"
             exit 1
           fi
           # Single-engine policy: nothing from any other metamodule may be in the tree.
@@ -3341,6 +3376,17 @@ jobs:
             if [ "$susfs_proc_hits" != "1" ]; then
               echo "::error title=OSS CxF4 gap9::expected exactly 1 (guarded) susfs-named proc registration in the integrated tree, found $susfs_proc_hits"
               exit 1
+            fi
+            # Momo-safe pairing: with nomount-latest the procver-readable patch
+            # must NOT be in the tree -- stock fs/proc/inode.c carries zero
+            # S_PRIVATE markers; the procver patch is the only thing that adds
+            # one here. Fail closed if present.
+            if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ]; then
+              if grep -q 'S_PRIVATE' "$OSS_ROOT/fs/proc/inode.c"; then
+                echo "::error title=OSS CxF4 nomount-latest::S_PRIVATE found in fs/proc/inode.c -- procver-readable must be OFF (Momo SELinux trade-off)"
+                exit 1
+              fi
+              echo "Momo-safe gate passed: no S_PRIVATE in fs/proc/inode.c (procver-readable OFF)"
             fi
             {
               echo
@@ -4327,6 +4373,9 @@ jobs:
             if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
               fail_oss 'NoMount engine must be 1.36.17 (Suite v1.4.0) for the arundhara build.'
             fi
+            if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.19"' "$OSS_ROOT/fs/nomount.h"; then
+              fail_oss 'NoMount engine must be 1.36.19 (Suite v1.4.2) for the nomount-latest build.'
+            fi
             {
               echo '- NoMount gate passed: CONFIG_NOMOUNT=y; nomount_init linked into vmlinux; single metamodule engine (no Magic Mount/ZeroMount sources in tree); SUSFS v2.4.0 + hide-v8 gates above still apply.'
             } >> "$report"
@@ -4509,6 +4558,10 @@ jobs:
             artifact_name="$artifact_name-gap9"
             zip_name="$zip_name-gap9"
           fi
+          if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ]; then
+            artifact_name="$artifact_name-nomount-v1.4.2"
+            zip_name="$zip_name-nomount-v1.4.2"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4596,7 +4649,11 @@ jobs:
               echo '- On-device validation NOT claimed for C3/C6 either: retest Honeypot after flashing (BRENE optional, Priority UID Filter OFF for the A/B) and capture dmesg if C3 T1 persists -- the why=o/s/q line names the exact packing quirk.'
             fi
             if [ "${OSS_NOMOUNT:-false}" = "true" ]; then
-              if [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
+              if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ]; then
+                echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 46cdd28884f0db433a3549a87aae53aec3ea83b0 = tag v1.4.2, the LATEST upstream release, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.19; pin bumped from 2c40e31006932090a2d8b79abb8717ad0c1a7cfa / tag v1.4.0 / engine 1.36.17: PR #129 ghost conceals what HMA hides from the hide-listed apps, check-messages, round-counter test fix; main tip 60010a76 is a README-only commit ahead of the release tag); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed; CI asserts engine 1.36.19 in source AND the built tree so the Image is NOT older than the v1.4.2 Suite; suite-shipped nomount_kernel_integration.patch and nomount_fionread_file_ioctl.patch are byte-identical to v1.4.0 (verified by diff), the repo erofs-dirent parity patch applies at --fuzz=0 with +15 line offset, listxattr parity anchors unchanged'
+                echo 'NoMount userspace: after flashing this kernel, flash ONLY the matching userspace zip 00_NoMount-Module-v1.4.2.zip from the NoMount-Suite v1.4.2 release (NOT 00_NoMount-Module-v1.4.0.zip, NOT the older 00_NoMount-Module-v1.3.222.zip, NOT maxsteeel NoMount-v2.4.0) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the Suite warns if the kernel engine is older than the Suite, and this Image is 1.36.19 so the v1.4.2 pairing holds'
+                echo 'procver-readable: OFF (Momo SELinux trade-off -- with the /proc/version S_PRIVATE readability patch Momo reports SELinux rules are modified, without it the Momo SELinux card stayed clean on-device; Arundhara /proc/version may still warn non-OEM builder/hidden version); CI asserts fs/proc/inode.c carries no S_PRIVATE marker'
+              elif [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; then
                 echo 'NoMount: CONFIG_NOMOUNT=y built-in, engine=NoMount-Suite "Prism" (github.com/Bouteillepleine/NoMount-Suite @ 2c40e31006932090a2d8b79abb8717ad0c1a7cfa = tag v1.4.0, hookless/ in-tree path, engine NM_MODULE_VERSION 1.36.17; pin bumped from d185507d7445ef882b42ab0a32587c5092c587d2 / engine 1.36.15: folders/removed files/cached opens stock behavior, font visibility for hidden apps, overlay partition isolation); maxsteeel/nomount is removed entirely -- exactly one metamodule engine ships; no GKI prebuilt LKM is used or claimed; CI asserts engine 1.36.17 so the Image is NOT older than the v1.4.0 Suite'
                 echo 'NoMount userspace: after flashing this kernel, flash the matching userspace zip 00_NoMount-Module-v1.4.0.zip from the NoMount-Suite releases (NOT maxsteeel NoMount-v2.4.0, NOT the older 00_NoMount-Module-v1.3.222.zip) and remove any other metamodule first (Magic Mount / ZeroMount / meta-overlayfs / maxsteeel NoMount) -- only one metamodule engine may run; the Suite warns if the kernel engine is older than the Suite, and this Image is 1.36.17 so the pairing holds; this hookless-only kernel build carries no ghost/pathhide cloaks, so nomount check will list those cloaks as missing (expected for this build, not a fault); NoMount does not replace SUSFS (both present)'
               else
