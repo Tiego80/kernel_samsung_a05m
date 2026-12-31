@@ -1950,6 +1950,14 @@ void susfs_avc_log_spoof_hit(void)
 	atomic_inc(&susfs_avc_log_spoof_hits);
 }
 
+/* Gap 9 (Maple Detect susfs_nodes): the whole proc control block below is
+ * opt-in debug-only (CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC, default n). The
+ * feature runs through the manager supercall
+ * (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> susfs_set_avc_log_spoofing()); the
+ * /proc/susfs_avc_spoof node's dirent name is app-visible in /proc readdir
+ * even at mode 0600 and name-level detectors count it as a "SUSFS runtime
+ * node". With the config unset this block is preprocessed out entirely. */
+#ifdef CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC
 static int susfs_avc_log_spoof_proc_show(struct seq_file *m, void *v)
 {
 	bool enabled = !!static_key_enabled(&susfs_is_avc_log_spoofing_enabled);
@@ -2030,6 +2038,7 @@ static void susfs_register_avc_log_spoof_proc(void)
 			 &susfs_avc_log_spoof_proc_ops))
 		pr_warn("susfs: failed to create /proc/susfs_avc_spoof\n");
 }
+#endif /* CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC */
 #endif // #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
 
 /* get susfs enabled features */
@@ -2401,7 +2410,17 @@ void susfs_init(void) {
 	SUSFS_LOGI("Initializing susfs_extra_works\n");
 	INIT_WORK(&susfs_extra_works, susfs_run_extra_works);
 #ifdef CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING
+/* Gap 9 (Maple Detect susfs_nodes): /proc/susfs_avc_spoof is the ONLY
+ * susfs-named proc entry this tree registers, and its dirent name is
+ * app-visible in /proc readdir even at mode 0600 -- name-level presence is
+ * enough for detectors to count "SUSFS runtime nodes". The feature itself is
+ * fully driven through the manager supercall path
+ * (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> susfs_set_avc_log_spoofing()), so the
+ * node is a debug-only shell convenience and stays UNCREATED unless the
+ * opt-in debug config below is set (production default: not set). */
+#ifdef CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC
 	susfs_register_avc_log_spoof_proc();
+#endif /* CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC */
 #endif
 	SUSFS_LOGI("susfs is initialized! version: " SUSFS_VERSION " \n");
 }

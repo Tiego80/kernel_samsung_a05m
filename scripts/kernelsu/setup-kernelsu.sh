@@ -24,7 +24,7 @@ if [[ "$KSUN_UAPI_MODE" == "7" ]]; then
   SUSFS_PATCH="$PATCH_DIR/0002-susfs-v2.4.0-ksun-integration-uapi7.patch"
   SELINUX_HIDE_PATCH="$PATCH_DIR/0003-selinux-hide-status-parity.patch"
   MANUAL_PATCH_SHA="87287066f550ce4ea1b3efd7470fedc908a8aef7543cab4ff644157c9ba0e4e4"
-  SUSFS_PATCH_SHA="63b9a3082421ad68a554d5198648b880de54a99333de94fd9e1567bb24349774"
+  SUSFS_PATCH_SHA="db3b8c8bf2be528c7d64c2f53d079745e889ae1988b1aa1c5888cfbe52bbbb49"
   SELINUX_HIDE_PATCH_SHA="aa1429afecfe84bd1009caf1490eef0103bb209695a7098fbf529abea7f6b2db"
 else
   KSUN_COMMIT="e5f5ec998de88b9fc43c62cff8f7ae12d3f4800a"
@@ -220,6 +220,13 @@ if ! grep -Fq 'config KSU_SUSFS_AVC_LOG_SPOOFING' "$KSUN_KERNEL/Kconfig"; then
   echo "SUSFS AVC spoofing Kconfig is missing from KSUN" >&2
   exit 1
 fi
+# Gap 9 (Maple Detect susfs_nodes): the proc control node must be opt-in
+# debug-only. The integration patch must carry the exposing Kconfig; the
+# production default (unset) keeps /proc free of susfs-named dirents.
+if ! grep -Fq 'config KSU_SUSFS_EXPOSE_AVC_PROC' "$KSUN_KERNEL/Kconfig"; then
+  echo "SUSFS expose-avc-proc opt-in Kconfig is missing from KSUN (Gap 9)" >&2
+  exit 1
+fi
 if ! grep -Fq 'case CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING:' "$KSUN_KERNEL/supercall/supercall.c"; then
   echo "SUSFS AVC spoofing command is not dispatched by KSUN" >&2
   exit 1
@@ -280,4 +287,4 @@ echo "KernelSU-Next patch 1 SHA-256: $(sha256sum "$MANUAL_PATCH" | awk '{print $
 echo "KernelSU-Next patch 2 SHA-256: $(sha256sum "$SUSFS_PATCH" | awk '{print $1}')"
 echo "KernelSU-Next patch 3 SHA-256: $(sha256sum "$SELINUX_HIDE_PATCH" | awk '{print $1}')"
 echo 'Hook backend: manual syscall hooks; this legacy line has no separate SUSFS inline-hook Kconfig option.'
-echo 'SUSFS: v2.4.0 NON-GKI; logging support enabled with runtime default off; SELinux AVC spoofing support gated by Kconfig and exposed through a stateful proc control; priority UID filter enabled; SUS_PATH owner-UID behavior retained.'
+echo 'SUSFS: v2.4.0 NON-GKI; logging support enabled with runtime default off; SELinux AVC spoofing support gated by Kconfig and driven through the manager supercall (the /proc/susfs_avc_spoof control node is opt-in debug-only via CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC, unset in production so /proc carries no susfs-named dirents); priority UID filter enabled; SUS_PATH owner-UID behavior retained.'

@@ -93,13 +93,18 @@ on:
         required: false
         default: false
         type: boolean
+      oss_cxf4_gap9_maple_detect:
+        description: "Gap 9 thin add-on on the production path (requires oss_cxf4_ksun_uapi7=true, oss_cxf4_nomount=true, oss_cxf4_stealth_gapfill=true): Maple Detect 'SUSFS runtime nodes found' (susfs_nodes: 1) -- the ONLY susfs-named proc entry this tree registers is /proc/susfs_avc_spoof (mode 0600), created unconditionally under CONFIG_KSU_SUSFS_AVC_LOG_SPOOFING=y; its dirent name is app-visible in /proc readdir even though apps get EACCES on open. Adds CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC (default n) to the KSUN integration Kconfig and gates susfs_register_avc_log_spoof_proc() on it, so production keeps ZERO susfs-named /proc dirents while AVC log spoofing stays fully functional via the manager supercall (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> susfs_set_avc_log_spoofing()). Core SUSFS (sus path/mount/kstat/map, open redirect, uname/cmdline spoof, priority filter, hide symbols) untouched. CI: fail-closed gates (registration symbols absent from vmlinux, config not =y, guarded call site, full-tree proc sweep). Residual: Maple Detect's separate process-identity/setresuid behavior probe is NOT addressed by this add-on; on-device susfs_nodes: 0 not claimed until user flash + rescan."
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat && !inputs.oss_cxf4_procver_readable }}
+    if: ${{ !inputs.official_experiment && !inputs.vanilla_cam_test && !inputs.oss_cxf4_build && !inputs.oss_cxf4_wifi_bt_fix && !inputs.oss_cxf4_bakasu && !inputs.oss_cxf4_nova && !inputs.oss_cxf4_finasu && !inputs.oss_cxf4_vanilla && !inputs.oss_cxf4_nomount && !inputs.oss_cxf4_ksun_uapi7 && !inputs.oss_cxf4_stealth_gapfill && !inputs.oss_cxf4_stealth_c3_c6 && !inputs.oss_cxf4_arundhara_nomount140 && !inputs.oss_cxf4_banner_noat && !inputs.oss_cxf4_selinux_recon && !inputs.oss_cxf4_duck_selinux_strict && !inputs.oss_cxf4_nomount140_banner_noat && !inputs.oss_cxf4_procver_readable && !inputs.oss_cxf4_gap9_maple_detect }}
     name: Linux 4.19.325 · KernelSU-Next legacy + SUSFS v2.4.0 gap-fill
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1305,7 +1310,7 @@ jobs:
           retention-days: 14
 
   build_oss_cxf4:
-    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat || inputs.oss_cxf4_procver_readable }}
+    if: ${{ inputs.oss_cxf4_build || inputs.oss_cxf4_wifi_bt_fix || inputs.oss_cxf4_bakasu || inputs.oss_cxf4_nova || inputs.oss_cxf4_finasu || inputs.oss_cxf4_vanilla || inputs.oss_cxf4_nomount || inputs.oss_cxf4_ksun_uapi7 || inputs.oss_cxf4_stealth_gapfill || inputs.oss_cxf4_stealth_c3_c6 || inputs.oss_cxf4_arundhara_nomount140 || inputs.oss_cxf4_banner_noat || inputs.oss_cxf4_selinux_recon || inputs.oss_cxf4_duck_selinux_strict || inputs.oss_cxf4_nomount140_banner_noat || inputs.oss_cxf4_procver_readable || inputs.oss_cxf4_gap9_maple_detect }}
     name: Linux 4.19 · Samsung OSS A055FXXS5CXF4 + root stack (KSUN legacy / BakaSU / SukiSU-Nova) + SUSFS v2.4.0
     runs-on: ubuntu-latest
     timeout-minutes: 360
@@ -1411,6 +1416,7 @@ jobs:
           OSS_DUCK_STRICT_INPUT: ${{ inputs.oss_cxf4_duck_selinux_strict }}
           OSS_THIN140_INPUT: ${{ inputs.oss_cxf4_nomount140_banner_noat }}
           OSS_PROCVER_INPUT: ${{ inputs.oss_cxf4_procver_readable }}
+          OSS_GAP9_INPUT: ${{ inputs.oss_cxf4_gap9_maple_detect }}
         run: |
           set -Eeuo pipefail
           echo "OSS_WIFI_BT_FIX=$OSS_WIFI_BT_FIX_INPUT" >> "$GITHUB_ENV"
@@ -1428,6 +1434,7 @@ jobs:
           echo "OSS_DUCK_STRICT=$OSS_DUCK_STRICT_INPUT" >> "$GITHUB_ENV"
           echo "OSS_THIN140=$OSS_THIN140_INPUT" >> "$GITHUB_ENV"
           echo "OSS_PROCVER=$OSS_PROCVER_INPUT" >> "$GITHUB_ENV"
+          echo "OSS_GAP9=$OSS_GAP9_INPUT" >> "$GITHUB_ENV"
           if [ "$OSS_GAPFILL_INPUT" = "true" ]; then
             if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ]; then
               echo "::error title=OSS CxF4 gapfill::oss_cxf4_stealth_gapfill requires oss_cxf4_ksun_uapi7=true and oss_cxf4_nomount=true"
@@ -1488,6 +1495,16 @@ jobs:
             echo "::error title=OSS CxF4 procver::oss_cxf4_procver_readable is a thin add-on -- requires oss_cxf4_nomount140_banner_noat=true (nomount-v1.4.0-banner-noat production path)"
             exit 1
           fi
+          if [ "$OSS_GAP9_INPUT" = "true" ]; then
+            if [ "$OSS_KSUN_UAPI7_INPUT" != "true" ] || [ "$OSS_NOMOUNT_INPUT" != "true" ] || [ "$OSS_GAPFILL_INPUT" != "true" ]; then
+              echo "::error title=OSS CxF4 gap9::oss_cxf4_gap9_maple_detect requires the production chain (uapi7+nomount+gapfill; it edits the mode-7 0002 Kconfig patch)"
+              exit 1
+            fi
+            if [ "$OSS_BAKASU_INPUT" = "true" ] || [ "$OSS_NOVA_INPUT" = "true" ] || [ "$OSS_FINASU_INPUT" = "true" ] || [ "$OSS_VANILLA_INPUT" = "true" ]; then
+              echo "::error title=OSS CxF4 gap9::must not be combined with bakasu/nova/finasu/vanilla"
+              exit 1
+            fi
+          fi
           mkdir -p out
           report="$GITHUB_WORKSPACE/oss-report.md"
           {
@@ -1496,7 +1513,7 @@ jobs:
             echo
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "- Commit: $GITHUB_SHA"
-            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT oss_cxf4_procver_readable=$OSS_PROCVER_INPUT"
+            echo "- Dispatch input: oss_cxf4_build=true oss_cxf4_wifi_bt_fix=$OSS_WIFI_BT_FIX_INPUT oss_cxf4_bakasu=$OSS_BAKASU_INPUT oss_cxf4_nova=$OSS_NOVA_INPUT oss_cxf4_finasu=$OSS_FINASU_INPUT oss_cxf4_vanilla=$OSS_VANILLA_INPUT oss_cxf4_nomount=$OSS_NOMOUNT_INPUT oss_cxf4_ksun_uapi7=$OSS_KSUN_UAPI7_INPUT oss_cxf4_stealth_gapfill=$OSS_GAPFILL_INPUT oss_cxf4_stealth_c3_c6=$OSS_C3C6_INPUT oss_cxf4_arundhara_nomount140=$OSS_ARUNDHARA_INPUT oss_cxf4_banner_noat=$OSS_BANNER_NOAT_INPUT oss_cxf4_selinux_recon=$OSS_SELINUX_RECON_INPUT oss_cxf4_duck_selinux_strict=$OSS_DUCK_STRICT_INPUT oss_cxf4_nomount140_banner_noat=$OSS_THIN140_INPUT oss_cxf4_procver_readable=$OSS_PROCVER_INPUT oss_cxf4_gap9_maple_detect=$OSS_GAP9_INPUT"
           } > "$report"
 
           fail_oss() {
@@ -3292,6 +3309,49 @@ jobs:
               echo '- proc-version-app-readability.patch applied --fuzz=0: the root-owned "version" inode is marked S_PRIVATE in proc_get_inode() under CONFIG_KSU_SUSFS_SPOOF_UNAME -- LSM permission checks early-return for private inodes, so normal app UIDs read /proc/version (Arundhara "/proc/version hidden" + non-OEM builder EACCES fix). Content = the stock-parity susfs spoof banner; no DAC/sepolicy/other-node change.'
             } >> "$report"
           fi
+          # Thin add-on (flag-gated): Gap 9 -- Maple Detect susfs_nodes.
+          # /proc/susfs_avc_spoof is the only susfs-named proc entry the tree
+          # registers; the app-visible /proc readdir dirent (mode 0600 still
+          # lists the name) is what "SUSFS runtime nodes found" counts. Gate
+          # the registration behind CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC (default
+          # n, added to the KSUN integration Kconfig by the edited 0002 uapi7
+          # patch); the manager supercall path stays the control plane.
+          if [ "${OSS_GAP9:-false}" = "true" ]; then
+            set +e
+            (cd "$OSS_ROOT" && patch -p1 --fuzz=0 --batch < "$GITHUB_WORKSPACE/scripts/oss-cxf4/gap9-susfs-no-proc-nodes.patch") > "$RUNNER_TEMP/gap9-susfs-nodes.log" 2>&1
+            g9_rc=$?
+            set -e
+            cat "$RUNNER_TEMP/gap9-susfs-nodes.log"
+            if (( g9_rc != 0 )); then
+              echo "::error title=OSS CxF4 gap9::gap9-susfs-no-proc-nodes.patch failed with exit $g9_rc"
+              exit 1
+            fi
+            if ! grep -q 'CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC' "$OSS_ROOT/fs/susfs.c"; then
+              echo "::error title=OSS CxF4 gap9::fs/susfs.c registration guard missing after patch"
+              exit 1
+            fi
+            # The call site must sit inside the opt-in guard (fail closed).
+            if ! grep -A2 '#ifdef CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC' "$OSS_ROOT/fs/susfs.c" | grep -q 'susfs_register_avc_log_spoof_proc();'; then
+              echo "::error title=OSS CxF4 gap9::susfs_register_avc_log_spoof_proc() call site is not inside the CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC guard"
+              exit 1
+            fi
+            # Full-tree sweep: the guarded avc node must be the ONLY
+            # susfs-named proc registration in the production tree.
+            susfs_proc_hits="$(grep -rIn --include='*.c' -E 'proc_create(_data)?[(]"susfs|proc_mkdir[(]"susfs' "$OSS_ROOT/fs" "$OSS_ROOT/kernel" "$OSS_ROOT/security" "$OSS_ROOT/drivers/kernelsu/" 2>/dev/null | wc -l | tr -d ' ')"
+            if [ "$susfs_proc_hits" != "1" ]; then
+              echo "::error title=OSS CxF4 gap9::expected exactly 1 (guarded) susfs-named proc registration in the integrated tree, found $susfs_proc_hits"
+              exit 1
+            fi
+            {
+              echo
+              echo '## Gap 9 -- Maple Detect susfs_nodes (thin add-on)'
+              echo
+              echo '- gap9-susfs-no-proc-nodes.patch applied --fuzz=0: susfs_register_avc_log_spoof_proc() call site gated behind CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC (new opt-in debug Kconfig, default n, in the KSUN integration patch).'
+              echo "- Integrated-tree sweep: exactly 1 susfs-named proc registration remains (the guarded /proc/susfs_avc_spoof creator in fs/susfs.c); it never runs with the config unset."
+              echo '- AVC log spoofing stays fully functional via the manager supercall (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> susfs_set_avc_log_spoofing()); SUS_PATH/MOUNT/KSTAT/MAP/open-redirect/uname/cmdline/priority/hide-symbols untouched.'
+            } >> "$report"
+            echo "Gap 9 patch applied and source gates passed"
+          fi
           if [ "${OSS_DUCK_STRICT:-false}" = "true" ]; then
             if grep -qF 'init_nsproxy' "$KSUN_DIR/kernel/feature/kernel_umount.c"; then
               echo "::error title=OSS CxF4 selinux::strict build still carries the kernel_umount app_zygote-guard relaxation"
@@ -4190,6 +4250,21 @@ jobs:
             # (called from fs/kernfs/dir.c; compiled under CONFIG_KSU_SUSFS).
             required_symbols+=("susfs_sysfs_ext4_loop_hidden")
           fi
+          if [ "${OSS_GAP9:-false}" = "true" ]; then
+            # Gap 9: with CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC unset the /proc node
+            # registration must compile out entirely -- proc fops struct and
+            # register function absent from vmlinux; the supercall
+            # implementation (susfs_set_avc_log_spoofing) stays required above.
+            if [ -f "$OUT/.config" ] && grep -q '^CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC=y' "$OUT/.config"; then
+              fail_oss 'Gap 9: CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC must not be =y in the production config'
+            fi
+            for gap9_absent in susfs_avc_log_spoof_proc_ops susfs_register_avc_log_spoof_proc susfs_avc_log_spoof_proc_show susfs_avc_log_spoof_proc_open susfs_avc_log_spoof_proc_write; do
+              if grep -Eq "[[:space:]]${gap9_absent}$" "$OUT/vmlinux.symbols"; then
+                fail_oss "Gap 9: /proc/susfs_avc_spoof registration symbol linked into vmlinux: $gap9_absent"
+              fi
+            done
+            echo '- Gap 9 gate passed: /proc/susfs_avc_spoof registration symbols absent from vmlinux; CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC unset; AVC supercall symbols still required.'
+          fi
           for symbol in "${required_symbols[@]}"; do
             if ! grep -Eq "[[:space:]]${symbol}$" "$OUT/vmlinux.symbols"; then
               fail_oss "Expected linked root symbol missing from vmlinux: $symbol"
@@ -4430,6 +4505,10 @@ jobs:
             artifact_name="$artifact_name-procver-readable"
             zip_name="$zip_name-procver-readable"
           fi
+          if [ "${OSS_GAP9:-false}" = "true" ]; then
+            artifact_name="$artifact_name-gap9"
+            zip_name="$zip_name-gap9"
+          fi
           echo "OSS_ARTIFACT_NAME=$artifact_name" >> "$GITHUB_ENV"
           echo "OSS_ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
           mkdir -p artifacts
@@ -4500,6 +4579,9 @@ jobs:
               echo '- Gap 6 uname//proc/version parity: CLOSED -- fs/proc/version.c applies susfs_spoof_uname under the same static key and seqlock as uname(2), so spoofed and real views are consistent (no LOCALVERSION -Hoshi星 split between views for app uids); documented residual: /proc/sys/kernel/{osrelease,version} sysctl reads stay real (spoofing the shared write/read sysctl handler risks breaking hostname/sysctl writes; lower-priority surface).'
               echo '- Gap 7 add_key("nomount") oracle: N/A -- the Prism hookless engine registers no key_type and exposes no add_key surface (verified at the new pin); nothing to gate.'
               echo '- Gap 8 _pathhide-class: SKIPPED -- upstream main ships no kernel_patches/_pathhide for the hookless in-tree engine (the ghost/pathhide cloaks live in the NMS LKM/kernel forks, not applicable to this hookless build); porting them would add unproven 4.19 VFS surgery; remaining maps/statm surface unchanged and listed here by design.'
+              if [ "${OSS_GAP9:-false}" = "true" ]; then
+                echo '- Gap 9 Maple Detect susfs_nodes: CLOSED (CI-side) -- /proc/susfs_avc_spoof (the only susfs-named proc entry this tree registers; app-visible /proc readdir dirent even at 0600, counted as "SUSFS runtime nodes") is now created ONLY under the new opt-in debug config CONFIG_KSU_SUSFS_EXPOSE_AVC_PROC (default n, unset in production): the registration compiles out (vmlinux symbol gate) and the integrated tree keeps exactly 1 guarded susfs-named proc registration (fail-closed sweep). AVC log spoofing remains fully functional via the manager supercall (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING -> susfs_set_avc_log_spoofing()); core SUSFS features untouched. Maple Detect susfs_nodes expected 0 on rescan -- ON-DEVICE NOT CLAIMED until the user flashes and rescans. Residual: the separate Maple process-identity/setresuid behavior probe is NOT addressed by this add-on.'
+              fi
               echo '- On-device validation NOT claimed: Duck/Honeypot detector results are unverified until the user flashes this Image and reports back; every claim above is CI-side evidence (symbols, config, patch fuzz=0, IKCONFIG blob extraction) only.'
             fi
             if [ "${OSS_C3C6:-false}" = "true" ]; then

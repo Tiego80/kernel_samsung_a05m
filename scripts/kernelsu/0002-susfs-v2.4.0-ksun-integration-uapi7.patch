@@ -2,7 +2,7 @@ diff --git a/kernel/Kconfig b/kernel/Kconfig
 index 946966dc..600f505d 100644
 --- a/kernel/Kconfig
 +++ b/kernel/Kconfig
-@@ -72,4 +72,68 @@ config KSU_SYSCALL_TABLE_HOOK
+@@ -72,4 +72,81 @@ config KSU_SYSCALL_TABLE_HOOK
  
  endchoice
  
@@ -42,6 +42,19 @@ index 946966dc..600f505d 100644
 +	bool "Spoof KernelSU domain in SELinux AVC audit messages"
 +	depends on KSU_SUSFS && SECURITY_SELINUX && PROC_FS
 +	default n
++
++config KSU_SUSFS_EXPOSE_AVC_PROC
++	bool "Expose /proc/susfs_avc_spoof control node (debug)"
++	depends on KSU_SUSFS_AVC_LOG_SPOOFING
++	default n
++	help
++	  Register the /proc/susfs_avc_spoof proc control node. The AVC log
++	  spoofing feature itself is fully driven through the manager supercall
++	  path (CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING), so this node is a debug-only
++	  shell convenience. Its dirent name is app-visible in /proc readdir
++	  even at mode 0600, which name-level detectors count as a "SUSFS
++	  runtime node". Keep this off unless you explicitly need the shell
++	  control path.
 +
 +config KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
 +	bool "Hide KernelSU and SuSFS symbols from kallsyms"
