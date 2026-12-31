@@ -3177,7 +3177,7 @@ jobs:
               exit 1
             fi
           done
-          if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
+          if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || { [ "${OSS_THIN140:-false}" = "true" ] && [ "${OSS_NOMOUNT_LATEST:-false}" != "true" ]; }; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$SUITE_DIR/hookless/src/nomount.h"; then
             echo "::error title=OSS CxF4 NoMount::v1.4.0 engine version assert failed (want NM_MODULE_VERSION \"1.36.17\")"
             exit 1
           fi
@@ -4370,7 +4370,7 @@ jobs:
             if ! grep -Eq '[[:space:]]nomount_init$' "$OUT/vmlinux.symbols"; then
               fail_oss 'nomount_init not linked into vmlinux (NoMount built-in missing).'
             fi
-            if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || [ "${OSS_THIN140:-false}" = "true" ]; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
+            if { [ "${OSS_ARUNDHARA:-false}" = "true" ] || { [ "${OSS_THIN140:-false}" = "true" ] && [ "${OSS_NOMOUNT_LATEST:-false}" != "true" ]; }; } && ! grep -qF 'NM_MODULE_VERSION "1.36.17"' "$OSS_ROOT/fs/nomount.h"; then
               fail_oss 'NoMount engine must be 1.36.17 (Suite v1.4.0) for the arundhara build.'
             fi
             if [ "${OSS_NOMOUNT_LATEST:-false}" = "true" ] && ! grep -qF 'NM_MODULE_VERSION "1.36.19"' "$OSS_ROOT/fs/nomount.h"; then
