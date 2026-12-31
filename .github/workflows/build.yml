@@ -1971,6 +1971,19 @@ jobs:
           if (( fixup_rc != 0 )); then
             exit "$fixup_rc"
           fi
+          if [ "${OSS_NOVA:-false}" = "true" ]; then
+            # SukiSU-Nova builtin installs the manager's [ksu_driver] fd from
+            # ksu_handle_setresuid (3-arg ruid/euid/suid ABI) — without this
+            # site the manager falls back to preview mode ("No SukiSU kernel
+            # detected") while su still works. Wire it in a second pass; the
+            # default KSUN-production pass above must stay untouched.
+            python3 "$GITHUB_WORKSPACE/scripts/oss-cxf4/apply-hook-fixups.py" "$OSS_ROOT" nova-compat | tee -a out/fixups.log
+            if ! grep -Fq 'ksu_handle_setresuid(ruid, euid, suid)' "$OSS_ROOT/kernel/sys.c"; then
+              echo "::error title=Nova setresuid wiring::kernel/sys.c call site missing after nova-compat fixup"
+              exit 1
+            fi
+            echo "Nova setresuid wiring verified in kernel/sys.c"
+          fi
 
       - name: Integrate pinned KernelSU-Next and SUSFS into OSS tree
         shell: bash

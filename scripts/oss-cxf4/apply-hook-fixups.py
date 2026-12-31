@@ -1497,12 +1497,13 @@ def fix_input_nova(root):
 def main():
     args = sys.argv[1:]
     if not args or len(args) > 3:
-        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu|nova|finasu]')
+        raise SystemExit('usage: apply-hook-fixups.py <oss-kernel-root> [kernel-delta.patch] [bakasu|nova|finasu|nova-compat]')
     root = args[0]
     delta_patch = None
     bakasu = False
     nova = False
     finasu = False
+    nova_compat = False
     for a in args[1:]:
         if a == 'bakasu':
             bakasu = True
@@ -1510,10 +1511,24 @@ def main():
             nova = True
         elif a == 'finasu':
             finasu = True
+        elif a == 'nova-compat':
+            nova_compat = True
         else:
             delta_patch = a
-    if (bakasu + nova + finasu) > 1:
-        raise SystemExit('bakasu, nova and finasu modes are mutually exclusive')
+    if (bakasu + nova + finasu + nova_compat) > 1:
+        raise SystemExit('bakasu, nova, finasu and nova-compat modes are mutually exclusive')
+    if nova_compat:
+        # SukiSU-Nova builtin installs the manager's [ksu_driver] fd from
+        # ksu_handle_setresuid (hook/lsm_hook.c, CONFIG_KSU_SUSFS branch,
+        # 3-arg ruid/euid/suid ABI, self-gated on cur_uid==0 + zygote SID).
+        # The committed a05m tree has no setresuid call site and the default
+        # (KSUN production) pass must not carry one, so the Nova flow runs
+        # this second pass after the default one. fix_setresuid_bakasu's
+        # 3-arg signature matches the builtin handler exactly.
+        fix_setresuid_bakasu(root)
+        print('nova-compat mode: ksu_handle_setresuid wired into __sys_setresuid (SukiSU-Nova manager fd install)')
+        print('hook fixups complete')
+        return
     if finasu:
         fix_exec_finasu(root)
         fix_open_bakasu(root)
