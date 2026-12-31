@@ -1,6 +1,7 @@
 # SukiSU-Nova build for Galaxy A05 (SM-A055F) — s20 session
 
 **Status: CI GREEN — run `52861551640` (SUCCESS), artifact `samsung-a05m-OSS-CXF4-sukisu-nova-4bec532d-susfs-v2.4.0-hide-v8-port` (id `18287384570`, ~29.5 MB).**
+**⚠ On-device finding: manager showed "No SukiSU kernel detected" preview mode → root cause found + fixed: Nova builtin installs the manager's `[ksu_driver]` fd from `ksu_handle_setresuid` (3-arg `ruid/euid/suid` ABI), and the committed tree had no setresuid call site. Fixed by the `nova-compat` fixup pass wiring `ksu_handle_setresuid(ruid, euid, suid)` into `__sys_setresuid`; rebuilt GREEN as run `52886556767`, artifact id `18297293500` — USE THIS BUILD.**
 This Image replaces the KernelSU-Next driver with SukiSU-Nova (builtin pin `4bec532d`) on the
 same proven base: OSS `A055FXXS5CXF4` + CXF4 overlay + G85-JDM connectivity + SUSFS v2.4.0 +
 SELinux-hide v8 (ported). Zero kernel-tree edits were made for this port.
@@ -83,6 +84,17 @@ Nova builtin had never been compiled on 4.19; seven CI iterations surfaced and f
    `ksu_filp_open_compat` wrapper (production KSUN's unconditional form) and raw
    `strncpy_from_user_nofault` (set_fs path pre-5.8) — referenced by the bridge/sulog
    but only compiled by Nova's `kernel_compat.h` for <4.10/HISI/WORKAROUND configs.
+9. **Manager fd install (on-device finding, run `52886556767`)**: the Nova manager
+   detects the kernel only via the `[ksu_driver]` anon fd the kernel installs into the
+   app at zygote spawn — `ksu_handle_setresuid` (`hook/lsm_hook.c`, CONFIG_KSU_SUSFS
+   branch, 3-arg ABI, self-gated `cur_uid==0` + zygote SID → `is_uid_manager(ruid)` →
+   `ksu_install_fd()` + seccomp disable). Without the `__sys_setresuid` call site the
+   manager falls to preview mode ("No SukiSU kernel detected") while `su` still works
+   (escape + crowning are fd-independent; the legacy prctl fallback does not exist in
+   Nova). Fixed by the `nova-compat` fixup mode (`apply-hook-fixups.py`, reuses
+   `fix_setresuid_bakasu` whose signature matches the builtin exactly) run as a second
+   pass after the default KSUN-production pass, with a hard CI grep gate on
+   `kernel/sys.c`.
 
 ## SELinux-hide v8 port (`nova-0002-selinux-hide-v8-port.patch`)
 
